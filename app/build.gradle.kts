@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.trueproof.app"
+    namespace = "dev.deadsober.app"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.trueproof.app"
+        applicationId = "dev.deadsober.app"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

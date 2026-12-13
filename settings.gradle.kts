@@ -20,7 +20,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TrueProof"
+rootProject.name = "DeadSober"
 
 include(":app")
 include(":core:model")

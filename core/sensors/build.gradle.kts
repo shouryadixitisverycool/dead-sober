@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.trueproof.core.sensors"
+    namespace = "dev.deadsober.core.sensors"
     compileSdk = 36
 
     defaultConfig {

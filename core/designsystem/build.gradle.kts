@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.trueproof.core.designsystem"
+    namespace = "dev.deadsober.core.designsystem"
     compileSdk = 36
 
     defaultConfig {
