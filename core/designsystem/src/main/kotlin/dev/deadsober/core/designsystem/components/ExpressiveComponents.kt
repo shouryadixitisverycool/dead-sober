@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -296,20 +297,25 @@ fun ExpressivePillButton(
 
 // region Opening status
 
-private data class StatusStyle(val label: String, val color: Color)
+/** [label] is what shows on the pill, null for dot only. [spoken] is what TalkBack says. */
+private data class StatusStyle(val label: String?, val spoken: String, val color: Color)
 
 @Composable
 private fun OpeningStatus.style(): StatusStyle {
     val colors = DeadSoberTheme.colors
     return when (this) {
-        OpeningStatus.OPEN -> StatusStyle("Open", colors.openBadge)
-        OpeningStatus.CLOSING_SOON -> StatusStyle("Closing soon", colors.closingSoonBadge)
-        OpeningStatus.CLOSED -> StatusStyle("Closed", colors.closedBadge)
-        OpeningStatus.UNKNOWN -> StatusStyle("Hours unknown", colors.offlineBadge)
+        OpeningStatus.OPEN -> StatusStyle("Open", "Open", colors.openBadge)
+        OpeningStatus.CLOSING_SOON -> StatusStyle("Closing", "Closing soon", colors.closingSoonBadge)
+        OpeningStatus.CLOSED -> StatusStyle("Closed", "Closed", colors.closedBadge)
+        // Nothing worth printing, so just the grey dot.
+        OpeningStatus.UNKNOWN -> StatusStyle(null, "Hours unknown", colors.offlineBadge)
     }
 }
 
-/** Small status badge with a colored dot: `Open`, `Closing soon`, `Closed`, or `Hours unknown`. */
+/**
+ * Small status badge with a colored dot: `Open`, `Closing`, `Closed`, or a bare grey dot when the
+ * hours are unknown. TalkBack always gets the full phrase, e.g. "Closing soon".
+ */
 @Composable
 fun OpeningStatusPill(
     status: OpeningStatus,
@@ -319,8 +325,14 @@ fun OpeningStatusPill(
     val tint by animateColorAsState(style.color, DeadSoberMotion.ExpressiveEffects(), label = "statusTint")
     Row(
         modifier = modifier
+            .clearAndSetSemantics { contentDescription = style.spoken }
             .background(tint.copy(alpha = 0.16f), CircleShape)
-            .padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+            .padding(
+                start = 8.dp,
+                end = if (style.label != null) 10.dp else 8.dp,
+                top = 4.dp,
+                bottom = 4.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -330,12 +342,14 @@ fun OpeningStatusPill(
                 .background(tint, CircleShape),
         )
         // The dot carries the status color. The label stays onSurface so it clears 4.5:1 on any palette.
-        Text(
-            text = style.label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
+        if (style.label != null) {
+            Text(
+                text = style.label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
     }
 }
 

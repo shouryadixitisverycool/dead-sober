@@ -30,8 +30,9 @@ internal fun HeroPage(
     val entrance = remember { Animatable(0f) }
     LaunchedEffect(Unit) { entrance.animateTo(1f, DeadSoberMotion.ExpressiveSlowSpatial()) }
 
-    OnboardingPageColumn(modifier, spacing = 24.dp) { box ->
-        val dialSize = min(min(box.maxWidth - 64.dp, box.maxHeight * 0.44f), 340.dp).coerceAtLeast(180.dp)
+    // Dial, heading, headline. Nothing else, so the dial can take more of the screen.
+    OnboardingPageColumn(modifier, spacing = 28.dp) { box ->
+        val dialSize = min(min(box.maxWidth - 64.dp, box.maxHeight * 0.5f), 340.dp).coerceAtLeast(180.dp)
         Box(
             Modifier
                 .fillMaxWidth()
@@ -50,9 +51,7 @@ internal fun HeroPage(
         }
         DialReadout(dialState, Modifier.parallax(pageOffset, depth = 0.4f))
         PageHeader(
-            eyebrow = "DEAD SOBER",
             title = "Never wander dry.",
-            body = "It points at the closest liquor store. One tap changes what it hunts.",
             pageOffset = pageOffset,
             titleStyle = MaterialTheme.typography.displayMedium,
             centered = true,

@@ -13,36 +13,27 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.deadsober.core.designsystem.theme.eyebrow
 import dev.deadsober.feature.onboarding.parallax
 
 /**
- * Eyebrow, headline, and one line of body copy. Each line sits on its own parallax layer, so
- * the block fans apart a little as you swipe.
+ * The page headline, plus an optional short line under it. Each line sits on its own parallax
+ * layer, so the block fans apart a little as you swipe.
  */
 @Composable
 internal fun PageHeader(
-    eyebrow: String,
     title: String,
-    body: String,
     pageOffset: () -> Float,
     modifier: Modifier = Modifier,
+    body: String? = null,
     titleStyle: TextStyle = MaterialTheme.typography.displaySmall,
     centered: Boolean = false,
 ) {
     val align = if (centered) TextAlign.Center else TextAlign.Start
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
     ) {
-        Text(
-            text = eyebrow,
-            style = MaterialTheme.typography.eyebrow,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = align,
-            modifier = Modifier.parallax(pageOffset, depth = 0.1f),
-        )
         Text(
             text = title,
             style = titleStyle,
@@ -52,12 +43,14 @@ internal fun PageHeader(
                 .parallax(pageOffset, depth = 0.22f)
                 .semantics { heading() },
         )
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = align,
-            modifier = Modifier.parallax(pageOffset, depth = 0.36f),
-        )
+        if (body != null) {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = align,
+                modifier = Modifier.parallax(pageOffset, depth = 0.36f),
+            )
+        }
     }
 }

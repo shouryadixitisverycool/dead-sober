@@ -18,7 +18,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -302,8 +301,6 @@ private fun OnboardingBottomBar(
     onPrimary: (PrimaryAction) -> Unit,
 ) {
     val action = primaryActionFor(page, hasLocationPermission, locationPermanentlyDenied)
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-    val compact = maxWidth < 360.dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -344,9 +341,11 @@ private fun OnboardingBottomBar(
                 enableHaptics = action != PrimaryAction.FinishLive,
             ) {
                 AnimatedContent(
-                    targetState = page to action,
+                    // Keyed on the action, so the label only moves when it actually changes. Enum order
+                    // runs Advance first, so heading back from the last page slides the other way.
+                    targetState = action,
                     transitionSpec = {
-                        val forward = targetState.first >= initialState.first
+                        val forward = targetState.ordinal >= initialState.ordinal
                         val dir = if (forward) 1 else -1
                         (
                             slideInVertically(DeadSoberMotion.ExpressiveSpatial()) { it * dir / 2 } +
@@ -358,17 +357,16 @@ private fun OnboardingBottomBar(
                     },
                     contentAlignment = Alignment.Center,
                     label = "primaryAction",
-                ) { (targetPage, targetAction) ->
-                    PrimaryActionLabel(targetPage, targetAction, compact)
+                ) { targetAction ->
+                    PrimaryActionLabel(targetAction)
                 }
             }
         }
     }
-    }
 }
 
 @Composable
-private fun PrimaryActionLabel(page: Int, action: PrimaryAction, compact: Boolean) {
+private fun PrimaryActionLabel(action: PrimaryAction) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -390,7 +388,7 @@ private fun PrimaryActionLabel(page: Int, action: PrimaryAction, compact: Boolea
             }
             PrimaryAction.Advance -> Unit
         }
-        Text(primaryActionLabel(page, action, compact), maxLines = 1)
+        Text(primaryActionLabel(action), maxLines = 1)
         if (action == PrimaryAction.Advance) {
             Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(20.dp))
         }

@@ -9,6 +9,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -40,24 +42,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.deadsober.core.designsystem.components.visual
 import dev.deadsober.core.designsystem.theme.LocalDeadSoberHaptics
 import dev.deadsober.core.designsystem.theme.DeadSoberMotion
 import dev.deadsober.core.designsystem.theme.DeadSoberPolygons
 import dev.deadsober.core.designsystem.theme.addTo
-import dev.deadsober.core.designsystem.theme.eyebrow
-import dev.deadsober.core.designsystem.theme.tabular
-import dev.deadsober.core.model.DistanceFormatter
 import dev.deadsober.core.model.DistanceUnit
 import dev.deadsober.core.model.PoiCategory
 import dev.deadsober.feature.onboarding.OnboardingPageColumn
-import dev.deadsober.feature.onboarding.SampleSpotMeters
 import dev.deadsober.feature.onboarding.parallax
+import dev.deadsober.feature.onboarding.spokenLabel
 import dev.deadsober.feature.onboarding.toggleLabel
 
 @Composable
@@ -70,12 +72,7 @@ internal fun PourPage(
     modifier: Modifier = Modifier,
 ) {
     OnboardingPageColumn(modifier, spacing = 20.dp) {
-        PageHeader(
-            eyebrow = "YOUR TARGET",
-            title = "Pick your first pour.",
-            body = "Liquor is the default. You can switch from the compass any time.",
-            pageOffset = pageOffset,
-        )
+        PageHeader(title = "Pick your pour.", pageOffset = pageOffset)
         CategoryGrid(
             selected = selectedCategory,
             onSelect = onSelectCategory,
@@ -203,8 +200,8 @@ private fun CategoryCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 14.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.Top) {
                 Box(
@@ -252,21 +249,20 @@ private fun CategoryCard(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = category.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = visual.vibe,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = content.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            // Shrinks a step or two on narrow phones instead of cutting "Late-Night Bites" short.
+            val nameStyle = MaterialTheme.typography.titleMedium
+            BasicText(
+                text = category.displayName,
+                style = nameStyle,
+                color = { content },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 12.sp,
+                    maxFontSize = nameStyle.fontSize,
+                    stepSize = 0.5.sp,
+                ),
+            )
         }
     }
 }
@@ -278,35 +274,28 @@ private fun UnitToggle(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalDeadSoberHaptics.current
-    val example = DistanceFormatter.format(SampleSpotMeters, unit)
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "DISTANCES IN",
-                style = MaterialTheme.typography.eyebrow,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "Nearest pour: ${example.valueText} ${example.unitLabel}",
-                style = MaterialTheme.typography.labelLarge.tabular(),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(48.dp)) {
-            val options = DistanceUnit.entries
-            options.forEachIndexed { index, option ->
-                SegmentedButton(
-                    selected = option == unit,
-                    onClick = {
-                        // Tapping the segment that's already on changes nothing, so it stays silent.
-                        if (option != unit) haptics.onUnitToggle()
-                        onSelect(option)
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                ) {
-                    Text(option.toggleLabel(), style = MaterialTheme.typography.labelLarge)
-                }
+    val options = DistanceUnit.entries
+    SingleChoiceSegmentedButtonRow(
+        modifier
+            .fillMaxWidth()
+            .height(48.dp),
+    ) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = option == unit,
+                onClick = {
+                    // Tapping the segment that's already on changes nothing, so it stays silent.
+                    if (option != unit) haptics.onUnitToggle()
+                    onSelect(option)
+                },
+                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+            ) {
+                // "FT / MI" reads as letters to TalkBack, so it gets the spoken unit names instead.
+                Text(
+                    option.toggleLabel(),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clearAndSetSemantics { contentDescription = option.spokenLabel() },
+                )
             }
         }
     }
