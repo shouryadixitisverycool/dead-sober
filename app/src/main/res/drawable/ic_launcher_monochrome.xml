@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon silhouette (Android 13+). The launcher tints it, so only alpha matters. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:pathData="M54,29a25,25 0,1 1,0 50a25,25 0,1 1,0 -50z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FFFFFFFF" />
+
+    <path
+        android:pathData="M69.91,38.09L67.79,40.21M69.91,69.91L67.79,67.79M38.09,69.91L40.21,67.79M38.09,38.09L40.21,40.21"
+        android:strokeWidth="1.5"
+        android:strokeAlpha="0.55"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+
+    <path
+        android:pathData="M54,31.5L54,35M76.5,54L72.5,54M54,76.5L54,72.5M31.5,54L35.5,54"
+        android:strokeWidth="2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+
+    <!-- South tail at half strength so the north end still reads as the pointer. -->
+    <path
+        android:fillAlpha="0.5"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M49,54L59,54L54,70z" />
+
+    <!-- North needle with the pivot hole cut out. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,37L59,54A5,5 0,0 1,49 54zM54,52.4a1.6,1.6 0,1 1,0 3.2a1.6,1.6 0,1 1,0 -3.2z" />
+</vector>
