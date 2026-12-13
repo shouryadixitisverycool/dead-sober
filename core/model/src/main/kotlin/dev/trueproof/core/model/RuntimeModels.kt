@@ -92,6 +92,14 @@ enum class ThemeMode {
 }
 
 @Serializable
+enum class HapticIntensity(val label: String, val scale: Float) {
+    OFF("Off", 0f),
+    SUBTLE("Subtle", 0.65f),
+    BALANCED("Balanced", 1.0f),
+    CRISP("Crisp", 1.25f),
+}
+
+@Serializable
 data class UserPreferences(
     val onboardingCompleted: Boolean = false,
     val selectedCategory: PoiCategory = PoiCategory.LIQUOR_STORE,
@@ -106,4 +114,5 @@ data class UserPreferences(
     val demoCityId: String = "nyc_east_village",
     val offlineStorageBudgetMb: Int = 15,
     val autoPrefetchOnWifi: Boolean = true,
+    val hapticIntensity: HapticIntensity = HapticIntensity.BALANCED,
 )
