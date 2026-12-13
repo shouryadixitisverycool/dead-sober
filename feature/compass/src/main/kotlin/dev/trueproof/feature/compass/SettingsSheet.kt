@@ -33,6 +33,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.trueproof.core.designsystem.theme.eyebrow
@@ -79,9 +81,9 @@ internal fun SettingsSheet(
             SettingSwitch("Mystery mode", preferences.mysteryModeDefault, onMystery, "Hide each new spot until you tap.")
             SettingSwitch("True north", preferences.trueNorthEnabled, onTrueNorth, "Use geographic north instead of magnetic north.")
             HorizontalDivider()
-            Text("Haptic Feel", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleMedium)
+            Text("HAPTICS", Modifier.padding(top = 14.dp).semantics { heading() }, style = MaterialTheme.typography.eyebrow)
             Text(
-                "Tap a level to feel the click. Covers bezel ticks, lock-on, and proximity pulses.",
+                "Tap a level to try it. Sets the strength of dial ticks, lock-on snap, and proximity pulses.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

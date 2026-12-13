@@ -72,6 +72,7 @@ class CompassViewModel(
     private var configured = false
     private var active = false
     private var calibrationOpen = false
+    private var lastDetentMark: Float? = null
     private var sensors: Job? = null
     private var query: Job? = null
     private var lastRefresh: GeoPoint? = null
@@ -122,7 +123,7 @@ class CompassViewModel(
             sensors?.cancel()
             clearLocation()
             if (modeChanged) {
-                state = state.copy(compassReading = null)
+                resetHeading()
                 compassEngine.setSimulatedHeading(if (prefs.demoModeEnabled) 0f else null)
             }
             locationEngine.setSimulatedLocation(state.demoCity?.point)
@@ -145,7 +146,13 @@ class CompassViewModel(
             sensors?.cancel()
             sensors = null
             query?.cancel()
+            resetHeading()
         }
+    }
+
+    private fun resetHeading() {
+        lastDetentMark = null
+        state = state.copy(compassReading = null, isAligned = false)
     }
 
     fun refreshPermissions() {
@@ -188,18 +195,20 @@ class CompassViewModel(
         }
     }
 
-    // Only poll while facing a nearby spot. The controller sets the cadence, even with a steady heading.
     private suspend fun observeApproach() {
+        // Restart for a new target or lock, not every GPS fix. Frequent fixes must not starve the pulse.
         uiState.map { current ->
-            current.target?.distanceMeters?.takeIf { distance ->
+            current.target?.takeIf { target ->
                 current.preferences.hapticGuidanceEnabled && current.compassReading != null &&
-                    !current.hasArrived && distance > 25.0 && distance <= 150.0 &&
+                    !current.hasArrived && target.distanceMeters > 25.0 && target.distanceMeters <= 150.0 &&
                     abs(current.relativeBearingDegrees) <= 20f
-            }
-        }.distinctUntilChanged().collectLatest { distance ->
-            if (distance == null) return@collectLatest
+            }?.let { it.poi.id to current.isAligned }
+        }.distinctUntilChanged().collectLatest { approach ->
+            if (approach == null) return@collectLatest
+            delay(300L) // Let the lock-on pattern finish before starting the heartbeat.
             while (active) {
-                hapticController.onTargetApproachPulse(distance)
+                val target = state.target ?: break
+                hapticController.onTargetApproachPulse(target.distanceMeters)
                 delay(250)
             }
         }
@@ -251,22 +260,35 @@ class CompassViewModel(
     }
 
     private fun onReading(reading: CompassReading) {
-        if (!reading.headingDegrees.isFinite()) return
+        if (!active || !reading.headingDegrees.isFinite()) return
+        val previous = state.compassReading
         val next = state.copy(compassReading = reading)
-        if (state.compassReading != null) {
-            val from = state.headingDegrees
-            val end = from + GeoMath.shortestAngularDeltaDegrees(from, next.headingDegrees)
-            when {
-                crossedStep(from, end, 90f) -> hapticController.onCardinalDetent(isNorth = crossedStep(from, end, 360f))
-                crossedStep(from, end, 15f) -> hapticController.onDialTick()
-            }
+        if (previous != null && previous.isTrueNorth == reading.isTrueNorth) {
+            checkDetent(state.headingDegrees, next.headingDegrees)
+        } else {
+            lastDetentMark = null
         }
-        if (calibrationOpen && !next.canSimulateHeading &&
-            state.compassReading?.accuracy != SensorAccuracy.HIGH && reading.accuracy == SensorAccuracy.HIGH
+        if (calibrationOpen && !next.canSimulateHeading && previous != null &&
+            previous.accuracy != SensorAccuracy.HIGH && reading.accuracy == SensorAccuracy.HIGH
         ) {
             hapticController.onCalibrationComplete()
         }
         guide(next)
+    }
+
+    private fun checkDetent(from: Float, to: Float) {
+        val end = from + GeoMath.shortestAngularDeltaDegrees(from, to)
+        // A fast turn can cross several marks in one sample. North takes priority, then other cardinals.
+        val mark = crossedMark(from, end, 360f) ?: crossedMark(from, end, 90f) ?: crossedMark(from, end, 15f)
+        if (mark != null && mark != lastDetentMark) {
+            lastDetentMark = mark
+            if (mark % 90f == 0f) hapticController.onCardinalDetent(isNorth = mark == 0f)
+            else hapticController.onDialTick()
+        }
+        // Re-arm after leaving the band, including when a single sample overshoots it.
+        lastDetentMark?.let {
+            if (abs(GeoMath.shortestAngularDeltaDegrees(it, to)) > 3f) lastDetentMark = null
+        }
     }
 
     fun onCalibrationSheetOpenChanged(open: Boolean) {
@@ -361,7 +383,17 @@ class CompassViewModel(
         update { it.copy(demoCityId = id) }
     }
 
-    fun toggleOpenNowOnly() = setOpenNowOnly(!state.preferences.openNowOnly)
+    fun toggleOpenNowOnly() {
+        runAction("Couldn't save that setting.") {
+            var enabled = false
+            preferencesRepository.update {
+                enabled = !it.openNowOnly
+                it.copy(openNowOnly = enabled)
+            }
+            hapticController.onSwitchToggle(enabled)
+        }
+    }
+
     fun setOpenNowOnly(enabled: Boolean) = switch(enabled) { it.copy(openNowOnly = enabled) }
     fun setDynamicColorEnabled(enabled: Boolean) = switch(enabled) { it.copy(dynamicColorEnabled = enabled) }
     fun setMysteryModeDefault(enabled: Boolean) = switch(enabled) { it.copy(mysteryModeDefault = enabled) }
@@ -458,5 +490,8 @@ class CompassViewModel(
 }
 
 // Count landing on a mark, not leaving it, in either direction along the unwrapped arc.
-private fun crossedStep(from: Float, end: Float, step: Float): Boolean =
-    if (end > from) floor(from / step) != floor(end / step) else ceil(from / step) != ceil(end / step)
+private fun crossedMark(from: Float, end: Float, step: Float): Float? {
+    val mark = if (end > from) floor(end / step) * step else ceil(end / step) * step
+    val crossed = if (end > from) mark > from else mark < from
+    return if (crossed) GeoMath.normalizeAngle360(mark) else null
+}

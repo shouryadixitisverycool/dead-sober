@@ -30,6 +30,7 @@ import dev.trueproof.core.model.UserPreferences
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -54,8 +55,12 @@ class CompassViewModelTest {
     private lateinit var vm: CompassViewModel
     private val state get() = vm.uiState.value
 
-    private fun scenario(active: Boolean = true, block: suspend TestScope.() -> Unit) = runTest {
-        vm = CompassViewModel(compass, location, haptics, pois, packs, prefs, StandardTestDispatcher(testScheduler))
+    private fun scenario(
+        active: Boolean = true,
+        engine: CompassEngine = compass,
+        block: suspend TestScope.() -> Unit,
+    ) = runTest {
+        vm = CompassViewModel(engine, location, haptics, pois, packs, prefs, StandardTestDispatcher(testScheduler))
         try {
             if (active) vm.setActive(true)
             runCurrent()
@@ -204,7 +209,7 @@ class CompassViewModelTest {
 
     @Test
     fun cardinalDetentsCountCrossingsNotDeparturesAndReplaceOrdinaryTicks() = scenario {
-        for (degrees in listOf(359f, 0f, 1f, 359f, 1f, 91f, 180f, 271f, 269f)) {
+        for (degrees in listOf(359f, 0f, 4f, 356f, 1f, 91f, 180f, 274f, 269f)) {
             compass.turn(degrees)
             runCurrent()
         }
@@ -224,7 +229,7 @@ class CompassViewModelTest {
         }
         assertEquals(2, haptics.northDetents)
         assertEquals(6, haptics.cardinalDetents)
-        for (degrees in listOf(14.9f, 15.1f, 16f, 15f, 14.9f)) {
+        for (degrees in listOf(14.9f, 15.1f, 19f, 15f, 14.9f)) {
             compass.turn(degrees)
             runCurrent()
         }
@@ -232,9 +237,79 @@ class CompassViewModelTest {
     }
 
     @Test
+    fun dialJitterPlaysOnceUntilMoreThanThreeDegreesAway() = scenario(active = false) {
+        compass.turn(29.8f)
+        vm.setActive(true)
+        runCurrent()
+        for (degrees in listOf(30.2f, 29.8f, 30.2f, 33f, 29.8f)) {
+            compass.turn(degrees)
+            runCurrent()
+        }
+        assertEquals(1, haptics.dialTicks)
+        compass.turn(26.9f)
+        runCurrent()
+        compass.turn(30f)
+        runCurrent()
+        assertEquals(2, haptics.dialTicks)
+    }
+
+    @Test
+    fun northJitterStraddlingZeroPlaysOnceUntilOutsideTheBand() = scenario {
+        for (degrees in listOf(359.8f, 0.2f, 359.8f, 0.2f, 3f, 359.8f)) {
+            compass.turn(degrees)
+            runCurrent()
+        }
+        assertEquals(1, haptics.northDetents)
+        compass.turn(356.9f)
+        runCurrent()
+        compass.turn(0.2f)
+        runCurrent()
+        assertEquals(2, haptics.northDetents)
+        assertEquals(0, haptics.dialTicks)
+    }
+
+    @Test
+    fun changingNorthReferenceResetsTheBaselineWithoutDetents() = scenario {
+        compass.readings.value = compass.readings.value.copy(headingDegrees = 14f, isTrueNorth = false)
+        runCurrent()
+        compass.readings.value = compass.readings.value.copy(headingDegrees = 16f, isTrueNorth = true)
+        runCurrent()
+        assertEquals(0, haptics.northDetents)
+        assertEquals(0, haptics.dialTicks)
+        compass.turn(14f)
+        runCurrent()
+        assertEquals(1, haptics.dialTicks)
+    }
+
+    @Test
+    fun newLockGetsGraceEvenInsideTheApproachConeAndGpsFixesDoNotPostponeIt() = scenario {
+        advanceTimeBy(250)
+        compass.turn(10f)
+        runCurrent()
+        assertEquals(1, haptics.locks)
+        advanceTimeBy(200)
+        pois.spots.value = listOf(spot(1, 37.0))
+        advanceTimeBy(100)
+        assertTrue(haptics.approachPulses.isEmpty())
+        runCurrent()
+        assertEquals(listOf(37.0), haptics.approachPulses)
+        pois.spots.value = listOf(spot(1, 37.0), spot(2, 37.0))
+        runCurrent()
+        vm.selectNextTarget()
+        advanceTimeBy(300)
+        assertEquals(2, haptics.locks)
+        assertEquals(listOf(37.0), haptics.approachPulses)
+        runCurrent()
+        assertEquals(listOf(37.0, 37.0), haptics.approachPulses)
+    }
+
+    @Test
     fun approachUsesTwentyDegreeConeAndStopsWhenTurnedAwayOrPaused() = scenario {
         // 350° to 10° across north is exactly 20°, outside the tighter lock-on cone.
         assertFalse(state.isAligned)
+        advanceTimeBy(300)
+        assertTrue(haptics.approachPulses.isEmpty())
+        runCurrent()
         assertEquals(listOf(38.4), haptics.approachPulses)
         advanceTimeBy(1_000)
         assertTrue(haptics.approachPulses.size > 1)
@@ -246,12 +321,14 @@ class CompassViewModelTest {
         runCurrent()
         assertTrue(haptics.approachPulses.isEmpty())
         compass.turn(30f)
+        advanceTimeBy(300)
         runCurrent()
         assertEquals(listOf(38.4), haptics.approachPulses)
         vm.setActive(false)
         advanceTimeBy(4_000)
         assertEquals(listOf(38.4), haptics.approachPulses)
         vm.setActive(true)
+        advanceTimeBy(300)
         runCurrent()
         assertEquals(listOf(38.4, 38.4), haptics.approachPulses)
     }
@@ -263,16 +340,27 @@ class CompassViewModelTest {
         haptics.approachPulses.clear()
         for (meters in listOf(150.01, 150.0, 25.0001, 25.0, 18.0, 45.0)) {
             pois.spots.value = listOf(spot(1, meters))
+            advanceTimeBy(300)
             runCurrent()
         }
         assertTrue(state.hasArrived)
         advanceTimeBy(4_000)
         assertEquals(listOf(150.0, 25.0001), haptics.approachPulses)
         pois.spots.value = listOf(spot(1, 45.1))
+        advanceTimeBy(300)
         runCurrent()
         pois.spots.value = emptyList()
         advanceTimeBy(4_000)
         assertEquals(listOf(150.0, 25.0001, 45.1), haptics.approachPulses)
+    }
+
+    @Test
+    fun restoredCalibrationDialogIgnoresFirstHighReading() = scenario(active = false) {
+        vm.onCalibrationSheetOpenChanged(true)
+        vm.setActive(true)
+        runCurrent()
+        assertEquals(SensorAccuracy.HIGH, state.compassReading?.accuracy)
+        assertEquals(0, haptics.calibrationCompletes)
     }
 
     @Test
@@ -571,6 +659,16 @@ class CompassViewModelTest {
     }
 
     @Test
+    fun rapidOpenNowTapsFlipPersistedValueAndReportBothDirections() = scenario {
+        vm.toggleOpenNowOnly()
+        vm.toggleOpenNowOnly()
+        runCurrent()
+        assertFalse(prefs.preferences.value.openNowOnly)
+        assertFalse(state.preferences.openNowOnly)
+        assertEquals(listOf(true, false), haptics.switchToggles)
+    }
+
+    @Test
     fun switchesReportDirectionAndSelectionsTapOnce() = scenario {
         vm.toggleOpenNowOnly()
         runCurrent()
@@ -617,7 +715,37 @@ class CompassViewModelTest {
         vm.setActive(true)
         runCurrent()
         assertEquals(112f, state.headingDegrees)
+        assertEquals(0, haptics.northDetents)
+        assertEquals(0, haptics.cardinalDetents)
+        assertEquals(0, haptics.dialTicks)
         assertEquals(1, pois.refreshes.size)
+    }
+
+    @Test
+    fun resumeWaitsForAFreshHeadingBeforePulsingOrCheckingCrossings() {
+        val delayed = object : CompassEngine by compass {
+            override val readings = MutableSharedFlow<CompassReading>()
+        }
+        scenario(engine = delayed) {
+            val sample = compass.readings.value
+            delayed.readings.emit(sample)
+            advanceTimeBy(301)
+            assertEquals(listOf(38.4), haptics.approachPulses)
+            vm.setActive(false)
+            runCurrent()
+            vm.setActive(true)
+            advanceTimeBy(4_000)
+            assertNull(state.compassReading)
+            assertEquals(listOf(38.4), haptics.approachPulses)
+            delayed.readings.emit(sample.copy(headingDegrees = 14f))
+            advanceTimeBy(301)
+            assertEquals(0, haptics.northDetents)
+            assertEquals(0, haptics.dialTicks)
+            assertEquals(listOf(38.4, 38.4), haptics.approachPulses)
+            delayed.readings.emit(sample.copy(headingDegrees = 16f))
+            runCurrent()
+            assertEquals(1, haptics.dialTicks)
+        }
     }
 }
 
