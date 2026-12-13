@@ -1,1 +1,1 @@
--keep class dev.trueproof.core.data.worker.PrefetchPoiWorker { <init>(android.content.Context, androidx.work.WorkerParameters); }
+-keep class dev.deadsober.core.data.worker.PrefetchPoiWorker { <init>(android.content.Context, androidx.work.WorkerParameters); }

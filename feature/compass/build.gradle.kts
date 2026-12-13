@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.trueproof.feature.compass"
+    namespace = "dev.deadsober.feature.compass"
     compileSdk = 36
 
     defaultConfig {
@@ -28,7 +28,7 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all { test ->
-            if (System.getenv("TRUEPROOF_SCREENSHOTS") == null) test.exclude("**/*ScreenshotTest*")
+            if (System.getenv("DEADSOBER_SCREENSHOTS") == null) test.exclude("**/*ScreenshotTest*")
         }
     }
 }

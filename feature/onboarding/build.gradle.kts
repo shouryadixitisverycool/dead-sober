@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.trueproof.feature.onboarding"
+    namespace = "dev.deadsober.feature.onboarding"
     compileSdk = 36
 
     defaultConfig {
@@ -29,7 +29,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all { test ->
             // Screenshot renders boot Robolectric and fetch an Android image, so they only run on request.
-            if (System.getenv("TRUEPROOF_SCREENSHOTS") == null) test.exclude("**/*ScreenshotTest*")
+            if (System.getenv("DEADSOBER_SCREENSHOTS") == null) test.exclude("**/*ScreenshotTest*")
         }
     }
 }
@@ -46,7 +46,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 
-    // Opt-in screenshot renders (see OnboardingScreenshotTest). Skipped unless TRUEPROOF_SCREENSHOTS is set.
+    // Opt-in screenshot renders (see OnboardingScreenshotTest). Skipped unless DEADSOBER_SCREENSHOTS is set.
     // Newer than the catalog's Robolectric because 4.18 is the first with native graphics on Linux arm64.
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation(libs.androidx.test.core)
