@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibrationEffect.Composition.PRIMITIVE_CLICK
 import android.os.VibrationEffect.Composition.PRIMITIVE_LOW_TICK
@@ -71,12 +72,18 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
             }
             if (vibrator == null || !vibrator.hasVibrator()) return false
 
-            val composition = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val composition = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 signature.composition(vibrator)
             } else {
                 null
             }
-            vibrator.vibrate(composition ?: signature.fallback())
+            val effect = composition ?: signature.fallback()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(effect)
+            }
             true
         } catch (_: SecurityException) {
             false
@@ -96,14 +103,14 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
     ) {
         LOCK(
             arrayOf(Pulse(PRIMITIVE_TICK, 0.55f), Pulse(PRIMITIVE_CLICK, 1f, 35)),
-            longArrayOf(0, 9, 33, 23),
-            intArrayOf(0, 105, 0, 255),
+            longArrayOf(0, 20, 33, 25),
+            intArrayOf(0, 120, 0, 255),
         ),
-        DETENT(arrayOf(Pulse(PRIMITIVE_TICK, 0.35f)), longArrayOf(9), intArrayOf(90)),
+        DETENT(arrayOf(Pulse(PRIMITIVE_TICK, 0.35f)), longArrayOf(20), intArrayOf(100)),
         REVEAL(
             arrayOf(Pulse(PRIMITIVE_LOW_TICK, 0.55f), Pulse(PRIMITIVE_LOW_TICK, 0.85f, 65)),
-            longArrayOf(0, 16, 65, 26),
-            intArrayOf(0, 105, 0, 195),
+            longArrayOf(0, 20, 65, 28),
+            intArrayOf(0, 120, 0, 200),
         ),
         ARRIVAL(
             arrayOf(
@@ -111,10 +118,10 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
                 Pulse(PRIMITIVE_TICK, 0.8f, 48),
                 Pulse(PRIMITIVE_CLICK, 1f, 55),
             ),
-            longArrayOf(0, 18, 48, 12, 55, 32),
-            intArrayOf(0, 145, 0, 180, 0, 255),
+            longArrayOf(0, 22, 48, 20, 55, 34),
+            intArrayOf(0, 150, 0, 185, 0, 255),
         ),
-        CATEGORY(arrayOf(Pulse(PRIMITIVE_CLICK, 0.5f)), longArrayOf(16), intArrayOf(135)),
+        CATEGORY(arrayOf(Pulse(PRIMITIVE_CLICK, 0.5f)), longArrayOf(20), intArrayOf(140)),
         ;
 
         @RequiresApi(Build.VERSION_CODES.R)

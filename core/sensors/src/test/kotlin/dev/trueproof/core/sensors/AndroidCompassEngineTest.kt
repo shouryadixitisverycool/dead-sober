@@ -48,6 +48,7 @@ class AndroidCompassEngineTest {
             val demo = awaitItem()
             assertEquals(359f, demo.headingDegrees, 0f)
             assertEquals(359f, demo.rawHeadingDegrees, 0f)
+            assertEquals(SensorAccuracy.HIGH, demo.accuracy)
             assertFalse(demo.hasCompassHardware)
 
             engine.setSimulatedHeading(721f)
@@ -174,6 +175,28 @@ class AndroidCompassEngineTest {
             assertFalse(awaitItem().hasCompassHardware)
         }
         assertTrue(sensors.listeners.isEmpty())
+    }
+
+    @Test
+    fun `malformed future or negative timestamps are dropped without freezing live readings`() = runTest {
+        val rotation = addSensor(Sensor.TYPE_ROTATION_VECTOR)
+        val engine = AndroidCompassEngine(context)
+        engine.readings.test {
+            runCurrent()
+            send(rotation, -50L, 0f, 0f, 0f, 1f)
+            send(rotation, Long.MAX_VALUE, 0f, 0f, 0f, 1f)
+            expectNoEvents()
+
+            send(rotation, 20_000_000L, 0f, 0f, 0f, 1f)
+            assertEquals(0f, awaitItem().headingDegrees, 0.001f)
+
+            send(rotation, Long.MAX_VALUE, 0f, 0f, 0.7071f, 0.7071f)
+            expectNoEvents()
+
+            val yaw = Math.toRadians(-90.0) / 2.0
+            send(rotation, 40_000_000L, 0f, 0f, sin(yaw).toFloat(), cos(yaw).toFloat())
+            assertEquals(90f, awaitItem().rawHeadingDegrees, 0.1f)
+        }
     }
 
     private fun addSensor(type: Int): Sensor = ShadowSensor.newInstance(type).also(sensors::addSensor)

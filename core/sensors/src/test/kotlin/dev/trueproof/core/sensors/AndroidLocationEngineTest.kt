@@ -108,14 +108,14 @@ class AndroidLocationEngineTest {
 
         engine.locations.test {
             assertEquals(cached, awaitItem())
-            val request = providers.getLocationRequests(GPS_PROVIDER).single()
+            val request = providers.getLocationRequests(FUSED_PROVIDER).single()
             assertEquals(2_000L, request.intervalMillis)
             assertEquals(3f, request.minUpdateDistanceMeters, 0f)
-            assertTrue(providers.getLocationRequests(FUSED_PROVIDER).isEmpty())
-            providers.simulateLocation(fix(GPS_PROVIDER, latitude = 48.0))
+            assertTrue(providers.getLocationRequests(GPS_PROVIDER).isEmpty())
+            providers.simulateLocation(fix(FUSED_PROVIDER, latitude = 48.0))
             shadowOf(Looper.getMainLooper()).idle()
             val live = awaitItem()
-            assertEquals(GPS_PROVIDER, live.provider)
+            assertEquals(FUSED_PROVIDER, live.provider)
             assertEquals(48.0, live.point.latitude, 0.0)
             assertFalse(live.isSimulated)
         }
@@ -123,28 +123,55 @@ class AndroidLocationEngineTest {
     }
 
     @Test
-    fun `provider changes fall back and restore GPS and demo mode releases requests`() = runTest {
+    fun `provider changes fall back from fused to GPS and demo mode releases requests`() = runTest {
         permissions.grantPermissions(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
         enable(GPS_PROVIDER, FUSED_PROVIDER, NETWORK_PROVIDER)
         val engine = AndroidLocationEngine(app)
         engine.locations.test {
             runCurrent()
-            assertEquals(1, providers.getLocationRequests(GPS_PROVIDER).size)
-
-            providers.setProviderEnabled(GPS_PROVIDER, false)
-            announceProviderChange()
-            assertTrue(providers.getLocationRequests(GPS_PROVIDER).isEmpty())
             assertEquals(1, providers.getLocationRequests(FUSED_PROVIDER).size)
 
-            providers.setProviderEnabled(GPS_PROVIDER, true)
+            providers.setProviderEnabled(FUSED_PROVIDER, false)
             announceProviderChange()
-            assertEquals(1, providers.getLocationRequests(GPS_PROVIDER).size)
             assertTrue(providers.getLocationRequests(FUSED_PROVIDER).isEmpty())
+            assertEquals(1, providers.getLocationRequests(GPS_PROVIDER).size)
+
+            providers.setProviderEnabled(FUSED_PROVIDER, true)
+            announceProviderChange()
+            assertEquals(1, providers.getLocationRequests(FUSED_PROVIDER).size)
+            assertTrue(providers.getLocationRequests(GPS_PROVIDER).isEmpty())
 
             engine.setSimulatedLocation(GeoPoint(1.0, 2.0))
             assertTrue(awaitItem().isSimulated)
             assertNoLiveRequests()
         }
+    }
+
+    @Test
+    fun `granting permission after collection starts immediately activates live updates`() = runTest {
+        permissions.denyPermissions(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
+        enable(FUSED_PROVIDER, GPS_PROVIDER, NETWORK_PROVIDER)
+        cache(fix(FUSED_PROVIDER, latitude = 40.73))
+        val engine = AndroidLocationEngine(app)
+
+        engine.locations.test {
+            runCurrent()
+            expectNoEvents()
+            assertNoLiveRequests()
+
+            permissions.grantPermissions(ACCESS_FINE_LOCATION)
+            assertTrue(engine.hasLocationPermission())
+            runCurrent()
+
+            val cached = awaitItem()
+            assertEquals(40.73, cached.point.latitude, 0.0)
+            assertEquals(1, providers.getLocationRequests(FUSED_PROVIDER).size)
+
+            providers.simulateLocation(fix(FUSED_PROVIDER, latitude = 40.74))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(40.74, awaitItem().point.latitude, 0.0)
+        }
+        assertNoLiveRequests()
     }
 
     private fun assertNoLiveRequests() {

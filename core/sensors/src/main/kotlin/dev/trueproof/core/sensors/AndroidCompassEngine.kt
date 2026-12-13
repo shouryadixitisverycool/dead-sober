@@ -62,6 +62,7 @@ class AndroidCompassEngine(context: Context) : CompassEngine {
                 defaultReading(
                     hasHardware = rotationVector != null || (accelerometer != null && magnetometer != null),
                     heading = heading,
+                    accuracy = SensorAccuracy.HIGH,
                 ),
             )
         } else {
@@ -104,22 +105,44 @@ class AndroidCompassEngine(context: Context) : CompassEngine {
         var hasMagnetic = false
         var accuracy = SensorAccuracy.UNRELIABLE
         var lastReading: CompassReading? = null
+        var lastAccelTimestampNanos = 0L
+        var lastMagTimestampNanos = 0L
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
+                val timestamp = event.timestamp
+                val nowNanos = SystemClock.elapsedRealtimeNanos()
+                if (timestamp <= 0L || (nowNanos > 0L && timestamp - nowNanos > MAX_FUTURE_TIMESTAMP_DRIFT_NANOS)) {
+                    return
+                }
+
                 when (event.sensor.type) {
-                    Sensor.TYPE_ROTATION_VECTOR -> SensorManager.getRotationMatrixFromVector(matrix, event.values)
-                    Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_MAGNETIC_FIELD -> {
-                        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                    Sensor.TYPE_ROTATION_VECTOR -> {
+                        val previous = lastReading
+                        if (previous != null && timestamp <= previous.timestampNanos) return
+                        updateAccuracyFromStatus(event.accuracy)
+                        SensorManager.getRotationMatrixFromVector(matrix, event.values)
+                    }
+                    Sensor.TYPE_ACCELEROMETER -> {
+                        if (timestamp <= lastAccelTimestampNanos) return
+                        lastAccelTimestampNanos = timestamp
+                        if (!hasGravity) {
                             event.values.copyInto(gravity, endIndex = 3)
                             hasGravity = true
                         } else {
-                            event.values.copyInto(magnetic, endIndex = 3)
-                            hasMagnetic = true
+                            for (i in 0..2) {
+                                gravity[i] = GRAVITY_LPF_ALPHA * gravity[i] + (1f - GRAVITY_LPF_ALPHA) * event.values[i]
+                            }
                         }
-                        if (!hasGravity || !hasMagnetic ||
-                            !SensorManager.getRotationMatrix(matrix, null, gravity, magnetic)
-                        ) return
+                        if (!hasMagnetic || !SensorManager.getRotationMatrix(matrix, null, gravity, magnetic)) return
+                    }
+                    Sensor.TYPE_MAGNETIC_FIELD -> {
+                        if (timestamp <= lastMagTimestampNanos) return
+                        lastMagTimestampNanos = timestamp
+                        updateAccuracyFromStatus(event.accuracy)
+                        event.values.copyInto(magnetic, endIndex = 3)
+                        hasMagnetic = true
+                        if (!hasGravity || !SensorManager.getRotationMatrix(matrix, null, gravity, magnetic)) return
                     }
                     else -> return
                 }
@@ -131,9 +154,12 @@ class AndroidCompassEngine(context: Context) : CompassEngine {
                     else -> matrix
                 }
                 val previous = lastReading
-                if (previous != null && event.timestamp <= previous.timestampNanos) return
                 val raw = magneticHeading(oriented, previous?.rawHeadingDegrees)
-                val dt = if (previous == null) 0f else (event.timestamp - previous.timestampNanos) * 1e-9f
+                val dt = if (previous == null || timestamp <= previous.timestampNanos) {
+                    0f
+                } else {
+                    (timestamp - previous.timestampNanos) * 1e-9f
+                }
                 val reading = CompassReading(
                     headingDegrees = spring.step(raw, dt),
                     rawHeadingDegrees = raw,
@@ -142,26 +168,30 @@ class AndroidCompassEngine(context: Context) : CompassEngine {
                     pitchDegrees = degrees(atan2(-oriented[7], oriented[8])),
                     rollDegrees = degrees(asin((-oriented[6]).coerceIn(-1f, 1f))),
                     accuracy = accuracy,
-                    timestampNanos = event.timestamp,
+                    timestampNanos = maxOf(timestamp, previous?.timestampNanos ?: 0L),
                 )
                 lastReading = reading
                 trySend(reading)
             }
 
-            private fun remap(x: Int, y: Int): FloatArray {
-                SensorManager.remapCoordinateSystem(matrix, x, y, remappedMatrix)
-                return remappedMatrix
+            private fun updateAccuracyFromStatus(status: Int) {
+                val mapped = mapSensorAccuracy(status)
+                if (mapped != SensorAccuracy.UNRELIABLE || accuracy == SensorAccuracy.UNRELIABLE) {
+                    accuracy = mapped
+                }
             }
+
+            private fun remap(x: Int, y: Int): FloatArray =
+                if (SensorManager.remapCoordinateSystem(matrix, x, y, remappedMatrix)) {
+                    remappedMatrix
+                } else {
+                    matrix
+                }
 
             override fun onAccuracyChanged(sensor: Sensor, status: Int) {
                 // In fallback mode, magnetic accuracy is what determines compass confidence.
                 if (sensor.type == Sensor.TYPE_ACCELEROMETER) return
-                val updated = when (status) {
-                    SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> SensorAccuracy.HIGH
-                    SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> SensorAccuracy.MEDIUM
-                    SensorManager.SENSOR_STATUS_ACCURACY_LOW -> SensorAccuracy.LOW
-                    else -> SensorAccuracy.UNRELIABLE
-                }
+                val updated = mapSensorAccuracy(status)
                 if (accuracy == updated) return
                 accuracy = updated
                 lastReading?.copy(accuracy = updated)?.let {
@@ -181,30 +211,49 @@ class AndroidCompassEngine(context: Context) : CompassEngine {
             }
         }
 
-        val usingRotationVector = register(rotationVector)
-        val usingFallback = !usingRotationVector && accelerometer != null && magnetometer != null &&
-            register(accelerometer) && register(magnetometer)
-        if (!usingRotationVector && !usingFallback) {
+        try {
+            val usingRotationVector = register(rotationVector)
+            val usingFallback = !usingRotationVector && accelerometer != null && magnetometer != null &&
+                register(accelerometer) && register(magnetometer)
+            if (!usingRotationVector && !usingFallback) {
+                sensorManager?.unregisterListener(listener)
+                trySend(defaultReading(hasHardware = false))
+                close()
+                return@callbackFlow
+            }
+            awaitClose()
+        } finally {
             sensorManager?.unregisterListener(listener)
-            trySend(defaultReading(hasHardware = false))
-            close()
-        }
-        awaitClose {
-            if (usingRotationVector || usingFallback) sensorManager?.unregisterListener(listener)
         }
     }.buffer(Channel.CONFLATED)
 
-    private fun defaultReading(hasHardware: Boolean, heading: Float = 0f) = CompassReading(
+    private fun defaultReading(
+        hasHardware: Boolean,
+        heading: Float = 0f,
+        accuracy: SensorAccuracy = SensorAccuracy.UNRELIABLE,
+    ) = CompassReading(
         headingDegrees = heading,
         rawHeadingDegrees = heading,
         magneticDeclinationDegrees = 0f,
         isTrueNorth = false,
         pitchDegrees = 0f,
         rollDegrees = 0f,
-        accuracy = SensorAccuracy.UNRELIABLE,
+        accuracy = accuracy,
         hasCompassHardware = hasHardware,
         timestampNanos = SystemClock.elapsedRealtimeNanos(),
     )
+
+    private companion object {
+        const val MAX_FUTURE_TIMESTAMP_DRIFT_NANOS = 5_000_000_000L
+        const val GRAVITY_LPF_ALPHA = 0.8f
+
+        fun mapSensorAccuracy(status: Int): SensorAccuracy = when (status) {
+            SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> SensorAccuracy.HIGH
+            SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> SensorAccuracy.MEDIUM
+            SensorManager.SENSOR_STATUS_ACCURACY_LOW -> SensorAccuracy.LOW
+            else -> SensorAccuracy.UNRELIABLE
+        }
+    }
 }
 
 /**

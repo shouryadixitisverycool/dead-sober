@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -34,14 +35,34 @@ class AndroidLocationEngine(context: Context) : LocationEngine {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(LocationManager::class.java)
     private val simulatedLocation = MutableStateFlow<LocationReading?>(null)
+    private val permissionEpoch = MutableStateFlow(0)
+    @Volatile
+    private var lastKnownPermission = false
 
-    override val locations: Flow<LocationReading> = simulatedLocation.flatMapLatest { reading ->
+    override val locations: Flow<LocationReading> = combine(simulatedLocation, permissionEpoch) { reading, _ ->
+        reading
+    }.flatMapLatest { reading ->
         if (reading == null) liveLocations() else flowOf(reading)
     }.buffer(Channel.CONFLATED)
 
-    override fun hasLocationPermission(): Boolean =
-        hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+    override fun hasLocationPermission(): Boolean {
+        val granted = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
             hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (granted && !lastKnownPermission) {
+            lastKnownPermission = true
+            permissionEpoch.value += 1
+        } else if (!granted) {
+            lastKnownPermission = false
+        }
+        return granted
+    }
+
+    fun refreshPermissions() {
+        val granted = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+            hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+        lastKnownPermission = granted
+        permissionEpoch.value += 1
+    }
 
     override fun getLastKnownLocation(): LocationReading? =
         simulatedLocation.value ?: bestLastKnownLocation()?.toReading()
@@ -67,12 +88,19 @@ class AndroidLocationEngine(context: Context) : LocationEngine {
         if (!hasLocationPermission()) return null
         val nowElapsed = SystemClock.elapsedRealtime()
         val nowEpoch = System.currentTimeMillis()
-        fun ageMillis(location: Location): Long =
-            if (location.elapsedRealtimeNanos > 0) {
-                (nowElapsed - location.elapsedRealtimeNanos / 1_000_000L).coerceAtLeast(0L)
-            } else {
-                (nowEpoch - location.time).coerceAtLeast(0L)
+        fun ageMillis(location: Location): Long {
+            val elapsedNanos = location.elapsedRealtimeNanos
+            if (elapsedNanos > 0L) {
+                val elapsedMs = elapsedNanos / 1_000_000L
+                if (elapsedMs > nowElapsed + MAX_FUTURE_CLOCK_SKEW_MS) return Long.MAX_VALUE / 2L
+                return (nowElapsed - elapsedMs).coerceAtLeast(0L)
             }
+            val fixTime = location.time
+            if (fixTime <= 0L || fixTime > nowEpoch + MAX_FUTURE_CLOCK_SKEW_MS) {
+                return Long.MAX_VALUE / 2L
+            }
+            return (nowEpoch - fixTime).coerceAtLeast(0L)
+        }
 
         val cached = CACHED_PROVIDERS.mapNotNull { provider ->
             providerCall { service.getLastKnownLocation(provider) }
@@ -163,9 +191,10 @@ class AndroidLocationEngine(context: Context) : LocationEngine {
 
     private companion object {
         const val RECENT_FIX_WINDOW_MS = 30_000L
+        const val MAX_FUTURE_CLOCK_SKEW_MS = 60_000L
         // Some devices provide fused location through LocationManager even before API 31.
         const val FUSED_PROVIDER = "fused"
-        val LIVE_PROVIDERS = listOf(LocationManager.GPS_PROVIDER, FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        val LIVE_PROVIDERS = listOf(FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
         val CACHED_PROVIDERS = LIVE_PROVIDERS + LocationManager.PASSIVE_PROVIDER
     }
 }

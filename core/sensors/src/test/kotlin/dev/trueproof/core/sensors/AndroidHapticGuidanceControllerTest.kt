@@ -67,7 +67,7 @@ class AndroidHapticGuidanceControllerTest {
 
         shadow.setSupportedPrimitives(emptyList())
         controller.onMysteryReveal()
-        assertArrayEquals(longArrayOf(0, 16, 65, 26), shadow.pattern)
+        assertArrayEquals(longArrayOf(0, 20, 65, 28), shadow.pattern)
     }
 
     @Test
@@ -88,7 +88,7 @@ class AndroidHapticGuidanceControllerTest {
 
         shadow.setHasVibrator(true)
         controller.onCategorySelect()
-        assertEquals(16L, shadow.milliseconds)
+        assertEquals(20L, shadow.milliseconds)
         assertTrue(shadow.isVibrating)
     }
 }
