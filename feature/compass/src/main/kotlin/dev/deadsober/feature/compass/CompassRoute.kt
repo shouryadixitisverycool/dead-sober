@@ -52,6 +52,7 @@ fun CompassRoute(
         onCalibrate = { showPanel(Panel.Calibration) },
         onSettings = { showPanel(Panel.Settings) },
         onChangeCategory = { showPanel(Panel.Categories) },
+        onShowAll = { viewModel.setOpenNowOnly(false) },
         onRequestLocationPermission = {
             viewModel.onSoftTap()
             onRequestLocationPermission()

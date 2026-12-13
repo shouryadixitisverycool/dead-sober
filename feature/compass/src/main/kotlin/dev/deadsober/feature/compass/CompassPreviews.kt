@@ -33,7 +33,7 @@ internal fun CompassPreview(theme: ThemeMode, revealed: Boolean = false, arrived
     )
     DeadSoberTheme(theme) {
         CompassScreen(
-            state, onOpenPacks = {}, onCalibrate = {}, onSettings = {}, onChangeCategory = {},
+            state, onOpenPacks = {}, onCalibrate = {}, onSettings = {}, onChangeCategory = {}, onShowAll = {},
             onRequestLocationPermission = {}, onSimulateHeadingDrag = {}, onNextTarget = {},
             onPreviousTarget = {}, onToggleReveal = {}, onToggleUnit = {}, onDirections = {}, onShare = {},
         )
