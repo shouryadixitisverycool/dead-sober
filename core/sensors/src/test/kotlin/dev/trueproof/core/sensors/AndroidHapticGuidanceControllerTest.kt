@@ -10,6 +10,7 @@ import android.os.VibrationEffect.Composition.PRIMITIVE_CLICK
 import android.os.VibrationEffect.Composition.PRIMITIVE_LOW_TICK
 import android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_FALL
 import android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_RISE
+import android.os.VibrationEffect.Composition.PRIMITIVE_SPIN
 import android.os.VibrationEffect.Composition.PRIMITIVE_THUD
 import android.os.VibrationEffect.Composition.PRIMITIVE_TICK
 import android.os.Vibrator
@@ -56,7 +57,7 @@ class AndroidHapticGuidanceControllerTest {
         shadow.setHasVibrator(true)
         shadow.primitives = listOf(
             PRIMITIVE_CLICK, PRIMITIVE_LOW_TICK, PRIMITIVE_TICK,
-            PRIMITIVE_QUICK_RISE, PRIMITIVE_QUICK_FALL, PRIMITIVE_THUD,
+            PRIMITIVE_QUICK_RISE, PRIMITIVE_QUICK_FALL, PRIMITIVE_THUD, PRIMITIVE_SPIN,
         )
     }
 
@@ -73,7 +74,12 @@ class AndroidHapticGuidanceControllerTest {
         assertFalse(shadow.isVibrating)
         advance(1)
         controller.onCardinalDetent(isNorth = true)
-        assertPulses(pulse(PRIMITIVE_LOW_TICK, 0.45f), pulse(PRIMITIVE_TICK, 0.68f, 24))
+        assertPulses(pulse(PRIMITIVE_TICK, 0.55f), pulse(PRIMITIVE_CLICK, 0.85f, 30))
+
+        // Same-frame dial tick must not cancel the north detent.
+        vibrator.cancel()
+        controller.onDialTick()
+        assertFalse(shadow.isVibrating)
 
         advance(1_019)
         controller.onTargetAlignedLock()
@@ -117,15 +123,15 @@ class AndroidHapticGuidanceControllerTest {
     @Test
     fun `intensity scales and clamps pulses and preview ignores both normal mute controls`() {
         controller.onPackDownloadComplete()
-        assertPulses(pulse(PRIMITIVE_QUICK_RISE, 0.52f), pulse(PRIMITIVE_CLICK, 0.88f, 42))
+        assertPulses(pulse(PRIMITIVE_SPIN, 0.55f), pulse(PRIMITIVE_CLICK, 0.88f, 45))
 
         controller.setIntensity(HapticIntensity.SUBTLE)
         controller.onPackDownloadComplete()
-        assertPulses(pulse(PRIMITIVE_QUICK_RISE, 0.338f), pulse(PRIMITIVE_CLICK, 0.572f, 42))
+        assertPulses(pulse(PRIMITIVE_SPIN, 0.3575f), pulse(PRIMITIVE_CLICK, 0.572f, 45))
 
         controller.setIntensity(HapticIntensity.CRISP)
         controller.onPackDownloadComplete()
-        assertPulses(pulse(PRIMITIVE_QUICK_RISE, 0.65f), pulse(PRIMITIVE_CLICK, 1f, 42))
+        assertPulses(pulse(PRIMITIVE_SPIN, 0.6875f), pulse(PRIMITIVE_CLICK, 1f, 45))
 
         vibrator.cancel()
         controller.setIntensity(HapticIntensity.OFF)
@@ -134,8 +140,12 @@ class AndroidHapticGuidanceControllerTest {
 
         controller.setEnabled(false)
         controller.onIntensityPreview(HapticIntensity.SUBTLE)
-        assertPulses(pulse(PRIMITIVE_LOW_TICK, 0.2925f), pulse(PRIMITIVE_TICK, 0.442f, 26))
+        assertPulses(pulse(PRIMITIVE_TICK, 0.338f), pulse(PRIMITIVE_TICK, 0.494f, 40))
+        // Rapid preview within 120ms cooldown is suppressed.
         vibrator.cancel()
+        controller.onIntensityPreview(HapticIntensity.CRISP)
+        assertFalse(shadow.isVibrating)
+        advance(120)
         controller.onIntensityPreview(HapticIntensity.OFF)
         assertFalse(shadow.isVibrating)
 
@@ -144,7 +154,7 @@ class AndroidHapticGuidanceControllerTest {
         assertFalse(shadow.isVibrating)
         controller.setIntensity(HapticIntensity.BALANCED)
         controller.onPackDownloadComplete()
-        assertPulses(pulse(PRIMITIVE_QUICK_RISE, 0.52f), pulse(PRIMITIVE_CLICK, 0.88f, 42))
+        assertPulses(pulse(PRIMITIVE_SPIN, 0.55f), pulse(PRIMITIVE_CLICK, 0.88f, 45))
     }
 
     @Test
@@ -194,17 +204,36 @@ class AndroidHapticGuidanceControllerTest {
         controller.onMysteryHide()
         assertPulses(pulse(PRIMITIVE_QUICK_FALL, 0.45f), pulse(PRIMITIVE_LOW_TICK, 0.30f, 24))
         controller.onUnitToggle()
-        assertPulses(pulse(PRIMITIVE_LOW_TICK, 0.45f), pulse(PRIMITIVE_TICK, 0.68f, 26))
+        assertPulses(pulse(PRIMITIVE_TICK, 0.52f), pulse(PRIMITIVE_TICK, 0.76f, 40))
     }
 
     @Test
-    fun `calibration and error signatures stay distinct`() {
+    fun `calibration and error signatures stay distinct and arrival protects its fanfare`() {
         controller.onCalibrationComplete()
         assertPulses(
-            pulse(PRIMITIVE_LOW_TICK, 0.45f), pulse(PRIMITIVE_QUICK_RISE, 0.65f, 38), pulse(PRIMITIVE_CLICK, 0.90f, 45),
+            pulse(PRIMITIVE_QUICK_RISE, 0.58f), pulse(PRIMITIVE_CLICK, 0.85f, 42), pulse(PRIMITIVE_THUD, 0.52f, 50),
         )
         controller.onErrorFeedback()
-        assertPulses(pulse(PRIMITIVE_THUD, 0.65f), pulse(PRIMITIVE_THUD, 0.65f, 70))
+        assertPulses(pulse(PRIMITIVE_THUD, 0.70f), pulse(PRIMITIVE_QUICK_FALL, 0.65f, 65))
+
+        // Arrival holds off ambient ticks for 420ms so the fanfare completes.
+        controller.onTargetArrived()
+        assertTrue(shadow.isVibrating)
+        vibrator.cancel()
+        controller.onDialTick()
+        controller.onCardinalDetent(isNorth = true)
+        controller.onTargetApproachPulse(50.0)
+        assertFalse(shadow.isVibrating)
+        advance(420)
+        controller.onDialTick()
+        assertTrue(shadow.isVibrating)
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun `api 31 uses compositions with legacy audio attributes`() {
+        controller.onTargetAlignedLock()
+        assertPulses(pulse(PRIMITIVE_QUICK_RISE, 0.45f), pulse(PRIMITIVE_CLICK, 0.95f, 28), pulse(PRIMITIVE_THUD, 0.55f, 22))
     }
 
     @Test

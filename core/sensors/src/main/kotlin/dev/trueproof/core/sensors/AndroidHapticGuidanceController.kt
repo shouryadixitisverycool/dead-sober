@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationAttributes
@@ -12,7 +13,6 @@ import android.os.VibrationEffect.Composition.PRIMITIVE_CLICK
 import android.os.VibrationEffect.Composition.PRIMITIVE_LOW_TICK
 import android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_FALL
 import android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_RISE
-import android.os.VibrationEffect.Composition.PRIMITIVE_SLOW_RISE
 import android.os.VibrationEffect.Composition.PRIMITIVE_SPIN
 import android.os.VibrationEffect.Composition.PRIMITIVE_THUD
 import android.os.VibrationEffect.Composition.PRIMITIVE_TICK
@@ -45,6 +45,7 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
     private var enabled = true
     private var intensity = HapticIntensity.BALANCED
     private val lastPlayed = mutableMapOf<Cooldown, Long>()
+    private var arrivalHoldUntilMs = 0L
 
     @Synchronized
     override fun setEnabled(enabled: Boolean) {
@@ -125,7 +126,7 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
     }
 
     override fun onIntensityPreview(intensity: HapticIntensity) {
-        play(Signature.UNIT_TOGGLE, previewIntensity = intensity)
+        play(Signature.UNIT_TOGGLE, previewIntensity = intensity, overrideCooldown = Cooldown.PREVIEW)
     }
 
     // Vibration is optional for consumers of the library, so check the host's permission here.
@@ -135,6 +136,7 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
         signature: Signature,
         proximity: Float = 0f,
         previewIntensity: HapticIntensity? = null,
+        overrideCooldown: Cooldown? = null,
     ) {
         val playbackIntensity = previewIntensity ?: intensity
         if (playbackIntensity == HapticIntensity.OFF || (!enabled && previewIntensity == null) ||
@@ -142,8 +144,9 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
             PackageManager.PERMISSION_GRANTED
         ) return
 
-        val cooldown = signature.cooldown
-        val now = if (cooldown == null) 0L else SystemClock.elapsedRealtime()
+        val cooldown = overrideCooldown ?: signature.cooldown
+        val now = SystemClock.elapsedRealtime()
+        if (signature.isAmbient && now < arrivalHoldUntilMs) return
         if (cooldown != null) {
             val last = lastPlayed[cooldown]
             if (last != null && now - last < cooldown.intervalMs(proximity)) return
@@ -164,9 +167,17 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
                 motor.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
             } else {
                 @Suppress("DEPRECATION")
-                motor.vibrate(effect)
+                motor.vibrate(effect, LEGACY_TOUCH_ATTRIBUTES)
             }
-            if (cooldown != null) lastPlayed[cooldown] = now
+            if (cooldown != null) {
+                lastPlayed[cooldown] = now
+                if (cooldown == Cooldown.CARDINAL) {
+                    lastPlayed[Cooldown.DIAL] = now
+                }
+            }
+            if (signature == Signature.ARRIVAL) {
+                arrivalHoldUntilMs = now + ARRIVAL_HOLD_MS
+            }
         } catch (_: SecurityException) {
             // Permission may be revoked after the check.
         } catch (_: UnsupportedOperationException) {
@@ -197,7 +208,6 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
         QUICK_RISE(PRIMITIVE_QUICK_RISE, 28),
         QUICK_FALL(PRIMITIVE_QUICK_FALL, 24),
         THUD(PRIMITIVE_THUD, 30),
-        SLOW_RISE(PRIMITIVE_SLOW_RISE, 35),
         SPIN(PRIMITIVE_SPIN, 25),
         ;
 
@@ -208,8 +218,7 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
             QUICK_RISE -> listOf(TICK, CLICK)
             QUICK_FALL -> listOf(LOW_TICK, TICK)
             THUD -> listOf(LOW_TICK, CLICK)
-            SLOW_RISE -> listOf(QUICK_RISE, TICK, CLICK)
-            SPIN -> listOf(LOW_TICK, TICK, CLICK)
+            SPIN -> listOf(QUICK_RISE, TICK, CLICK)
         }
     }
 
@@ -231,6 +240,7 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
         TARGET_STEP(60),
         SOFT_TAP(40),
         PAGE_SETTLE(120),
+        PREVIEW(120),
         ;
 
         fun intervalMs(proximity: Float): Long = farMs - ((farMs - nearMs) * proximity).roundToLong()
@@ -239,13 +249,15 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
     private enum class Signature(
         private vararg val pulses: Pulse,
         val cooldown: Cooldown? = null,
+        val isAmbient: Boolean = false,
     ) {
-        DIAL_TICK(Pulse(Primitive.LOW_TICK, 0.24f), cooldown = Cooldown.DIAL),
-        CARDINAL_DETENT(Pulse(Primitive.TICK, 0.45f), cooldown = Cooldown.CARDINAL),
+        DIAL_TICK(Pulse(Primitive.LOW_TICK, 0.24f), cooldown = Cooldown.DIAL, isAmbient = true),
+        CARDINAL_DETENT(Pulse(Primitive.TICK, 0.45f), cooldown = Cooldown.CARDINAL, isAmbient = true),
         NORTH_DETENT(
-            Pulse(Primitive.LOW_TICK, 0.45f),
-            Pulse(Primitive.TICK, 0.68f, 24),
+            Pulse(Primitive.TICK, 0.55f),
+            Pulse(Primitive.CLICK, 0.85f, 30),
             cooldown = Cooldown.CARDINAL,
+            isAmbient = true,
         ),
         LOCK(
             Pulse(Primitive.QUICK_RISE, 0.45f),
@@ -257,6 +269,7 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
             Pulse(Primitive.LOW_TICK, 0.32f, nearStrength = 0.62f),
             Pulse(Primitive.TICK, 0.28f, 75, nearStrength = 0.55f),
             cooldown = Cooldown.APPROACH,
+            isAmbient = true,
         ),
         REVEAL(
             Pulse(Primitive.LOW_TICK, 0.45f),
@@ -277,8 +290,8 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
         CATEGORY(Pulse(Primitive.CLICK, 0.60f)),
         TARGET_STEP(Pulse(Primitive.TICK, 0.48f), cooldown = Cooldown.TARGET_STEP),
         UNIT_TOGGLE(
-            Pulse(Primitive.LOW_TICK, 0.45f),
-            Pulse(Primitive.TICK, 0.68f, 26),
+            Pulse(Primitive.TICK, 0.52f),
+            Pulse(Primitive.TICK, 0.76f, 40),
         ),
         SWITCH_ON(
             Pulse(Primitive.LOW_TICK, 0.38f),
@@ -291,17 +304,17 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
         SOFT_TAP(Pulse(Primitive.LOW_TICK, 0.32f), cooldown = Cooldown.SOFT_TAP),
         PAGE_SETTLE(Pulse(Primitive.THUD, 0.35f), cooldown = Cooldown.PAGE_SETTLE),
         PACK_COMPLETE(
-            Pulse(Primitive.QUICK_RISE, 0.52f),
-            Pulse(Primitive.CLICK, 0.88f, 42),
+            Pulse(Primitive.SPIN, 0.55f),
+            Pulse(Primitive.CLICK, 0.88f, 45),
         ),
         CALIBRATION_COMPLETE(
-            Pulse(Primitive.LOW_TICK, 0.45f),
-            Pulse(Primitive.QUICK_RISE, 0.65f, 38),
-            Pulse(Primitive.CLICK, 0.90f, 45),
+            Pulse(Primitive.QUICK_RISE, 0.58f),
+            Pulse(Primitive.CLICK, 0.85f, 42),
+            Pulse(Primitive.THUD, 0.52f, 50),
         ),
         ERROR(
-            Pulse(Primitive.THUD, 0.65f),
-            Pulse(Primitive.THUD, 0.65f, 70),
+            Pulse(Primitive.THUD, 0.70f),
+            Pulse(Primitive.QUICK_FALL, 0.65f, 65),
         ),
         ;
 
@@ -338,5 +351,10 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
     private companion object {
         const val APPROACH_MIN_METERS = 25.0
         const val APPROACH_MAX_METERS = 150.0
+        const val ARRIVAL_HOLD_MS = 420L
+        val LEGACY_TOUCH_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
     }
 }
