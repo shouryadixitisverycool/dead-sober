@@ -110,7 +110,8 @@ private fun CategoryGrid(
                         category = category,
                         selected = category == selected,
                         onClick = {
-                            haptics.onCategorySelect()
+                            // Like the unit toggle, re-tapping the current pick stays silent.
+                            if (category != selected) haptics.onCategorySelect()
                             onSelect(category)
                         },
                         modifier = Modifier.weight(1f),

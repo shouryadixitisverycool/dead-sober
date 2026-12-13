@@ -219,7 +219,7 @@ private fun DemoCard(
                     FilterChip(
                         selected = isSelected,
                         onClick = {
-                            haptics.onSoftTap()
+                            if (!isSelected) haptics.onSoftTap()
                             onSelect(city.id)
                         },
                         label = { Text(city.name, maxLines = 1) },
@@ -253,12 +253,11 @@ private fun DemoCard(
             Row(Modifier.padding(horizontal = 20.dp)) {
                 ExpressivePillButton(
                     text = "Launch demo compass",
-                    // Same latch as locking onto the hero dial's target, in place of the pill's soft tap.
+                    // Same latch as locking onto the hero dial's target. The pill's soft tap is off by default.
                     onClick = {
                         haptics.onTargetAlignedLock()
                         onLaunch()
                     },
-                    enableHaptics = false,
                     emphasis = PillEmphasis.Tonal,
                     leadingIcon = Icons.Rounded.RocketLaunch,
                     height = 48.dp,

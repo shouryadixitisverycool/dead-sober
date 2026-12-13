@@ -337,7 +337,8 @@ private fun OnboardingBottomBar(
                 TextButton(onClick = onSkip) { Text("Skip") }
             }
             Spacer(Modifier.weight(1f))
-            // Finishing plays the lock-on latch, so the pill's own soft tap stays off for that one.
+            // Next and the permission steps get the pill's soft tap. Finishing plays the lock-on
+            // latch from onPrimary, so the tap stays off there.
             ExpressivePillButton(
                 onClick = { onPrimary(action) },
                 enableHaptics = action != PrimaryAction.FinishLive,

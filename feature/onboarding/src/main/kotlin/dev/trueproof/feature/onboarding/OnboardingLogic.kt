@@ -115,16 +115,68 @@ internal enum class DialHaptic { None, Tick, Cardinal, North, Lock }
  * E/S/W, which beat a plain tick. So a cardinal never gets a tick stacked on top of it.
  */
 internal fun dialDetentBetween(previous: Float, current: Float): DialHaptic {
-    val from = floor(previous / DialDetentDegrees).toInt()
-    val to = floor(current / DialDetentDegrees).toInt()
-    if (from == to) return DialHaptic.None
+    val from = detentStep(previous)
+    val to = detentStep(current)
+    return strongestDetent(minOf(from, to) + 1..maxOf(from, to))
+}
+
+/** Index of the 15 degree step an unbounded angle sits in. Detent `k` is the boundary at `k * 15`. */
+private fun detentStep(degrees: Float): Int = floor(degrees / DialDetentDegrees).toInt()
+
+private fun strongestDetent(boundaries: IntRange): DialHaptic {
     var strongest = DialHaptic.None
-    for (boundary in minOf(from, to) + 1..maxOf(from, to)) {
+    for (boundary in boundaries) {
         val detent = detentAt(boundary)
         if (detent > strongest) strongest = detent
         if (strongest == DialHaptic.North) break
     }
     return strongest
+}
+
+/**
+ * Which way the current gesture turns the dial (+1 clockwise, -1 counterclockwise, 0 not at all)
+ * and the furthest detent already played that way.
+ *
+ * The needle spring is underdamped, so after a tap it overshoots, swings back across the detent it
+ * just played, then creeps forward over it again. Only crossings in [direction] that reach past
+ * [mark] play. That hides both the rebound and the second forward pass, so each detent plays once
+ * per gesture. A new gesture, or a drag that reverses, starts a fresh one with [startingAt].
+ */
+internal data class DetentProgress(val direction: Int, val mark: Int) {
+    companion object {
+        val Idle = DetentProgress(direction = 0, mark = 0)
+
+        /** A gesture that starts with the needle at [needle] and turns it [direction] (+1 or -1). */
+        fun startingAt(needle: Float, direction: Int): DetentProgress {
+            val step = detentStep(needle)
+            // Clockwise, the next new detent is step + 1. Counterclockwise it is step itself.
+            return DetentProgress(direction, if (direction < 0) step + 1 else step)
+        }
+    }
+}
+
+/** The detent one frame played, if any, and the progress after it. */
+internal data class DetentAdvance(val haptic: DialHaptic, val progress: DetentProgress)
+
+/**
+ * Like [dialDetentBetween], but only counts detents the needle reaches for the first time in the
+ * gesture's direction. See [DetentProgress].
+ */
+internal fun advanceDetents(previous: Float, current: Float, progress: DetentProgress): DetentAdvance {
+    val from = detentStep(previous)
+    val to = detentStep(current)
+    return when {
+        progress.direction > 0 && to > from -> {
+            val crossed = maxOf(from, progress.mark) + 1..to
+            DetentAdvance(strongestDetent(crossed), progress.copy(mark = maxOf(progress.mark, to)))
+        }
+        progress.direction < 0 && to < from -> {
+            // Going down, crossing detent k means leaving step k for step k - 1.
+            val crossed = to + 1..minOf(from, progress.mark - 1)
+            DetentAdvance(strongestDetent(crossed), progress.copy(mark = minOf(progress.mark, to + 1)))
+        }
+        else -> DetentAdvance(DialHaptic.None, progress)
+    }
 }
 
 private const val DetentsPerTurn = 24 // 360 / DialDetentDegrees
@@ -157,27 +209,34 @@ internal fun nextLockState(
     exitDegrees: Float = LockExitDegrees,
 ): Boolean = isAligned(needleDegrees, targetDegrees, if (locked) exitDegrees else enterDegrees)
 
-/** Lock state after one needle frame, and the haptic that frame should play. */
-internal data class DialFrame(val locked: Boolean, val haptic: DialHaptic)
+/** Lock state and detent progress after one needle frame, and the haptic that frame should play. */
+internal data class DialFrame(
+    val locked: Boolean,
+    val haptic: DialHaptic,
+    val progress: DetentProgress,
+)
 
 /**
  * Runs one needle frame through the lock latch and the detents. Entering the lock plays
  * [DialHaptic.Lock] and nothing else. While locked the dial stays quiet, so the lock reads as one
- * clean latch and not a lock followed by stray ticks inside the cone.
+ * clean latch and not a lock followed by stray ticks inside the cone. Detents crossed while
+ * locked still count as played, so they don't fire later on the way back out.
  */
 internal fun nextDialFrame(
     previousNeedle: Float,
     needle: Float,
     wasLocked: Boolean,
     targetDegrees: Float,
+    progress: DetentProgress,
 ): DialFrame {
     val locked = nextLockState(wasLocked, needle, targetDegrees)
+    val detents = advanceDetents(previousNeedle, needle, progress)
     val haptic = when {
         locked && !wasLocked -> DialHaptic.Lock
         locked -> DialHaptic.None
-        else -> dialDetentBetween(previousNeedle, needle)
+        else -> detents.haptic
     }
-    return DialFrame(locked, haptic)
+    return DialFrame(locked, haptic, detents.progress)
 }
 
 private val Winds = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")

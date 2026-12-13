@@ -188,8 +188,8 @@ enum class PillEmphasis { Filled, Tonal }
  * Material 3 Expressive press feedback. Both run in the graphics layer, so a press never
  * recomposes the button.
  *
- * A click plays a soft tap through [LocalTrueProofHaptics]. Pass `enableHaptics = false` when
- * [onClick] plays a richer signature of its own (a launch or confirm), so the two don't stack.
+ * With [enableHaptics] on, a click plays a soft tap through [LocalTrueProofHaptics]. It is off by
+ * default because most click handlers already play their own signature, and two would stack.
  */
 @Composable
 fun ExpressivePillButton(
@@ -199,7 +199,7 @@ fun ExpressivePillButton(
     enabled: Boolean = true,
     height: Dp = 56.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 28.dp),
-    enableHaptics: Boolean = true,
+    enableHaptics: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val haptics = LocalTrueProofHaptics.current
@@ -276,7 +276,7 @@ fun ExpressivePillButton(
     leadingIcon: ImageVector? = null,
     trailingIcon: ImageVector? = null,
     height: Dp = 56.dp,
-    enableHaptics: Boolean = true,
+    enableHaptics: Boolean = false,
 ) {
     ExpressivePillButton(
         onClick = onClick,

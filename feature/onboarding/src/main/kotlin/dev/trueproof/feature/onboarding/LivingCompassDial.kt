@@ -103,6 +103,10 @@ internal class CompassDialState(private val target: Float) {
 
     private val locked = mutableStateOf(false)
     private var lastNeedle = needle.value
+    private var detents = DetentProgress.Idle
+
+    /** Set by [beginDrag] so the drag's first aim starts a fresh [DetentProgress]. */
+    private var dragJustStarted = false
 
     val heading: Float get() = GeoMath.normalizeAngle360(needle.value)
     val wholeDegrees: State<Int> = derivedStateOf { Math.round(heading) % 360 }
@@ -112,16 +116,33 @@ internal class CompassDialState(private val target: Float) {
 
     /** Aims at a compass angle, the short way from the current aim. Returns the new goal. */
     fun retarget(compassDegrees: Float): Float {
-        steering = true
+        val previous = rest
         rest = nextNeedleAngle(rest, compassDegrees)
+        if (dragging && !dragJustStarted) {
+            // Mid-drag the detent mark carries over, unless the finger turned back.
+            val fingerDirection = rest.compareTo(previous).coerceIn(-1, 1)
+            if (fingerDirection != 0 && fingerDirection != detents.direction) {
+                detents = DetentProgress.startingAt(lastNeedle, fingerDirection)
+            }
+        } else {
+            startGesture()
+        }
+        dragJustStarted = false
+        steering = true
         return rest
     }
 
     /** Turns the aim by [deltaDegrees], positive is clockwise. Returns the new goal. */
     fun nudgeBy(deltaDegrees: Float): Float {
-        steering = true
         rest += deltaDegrees
+        startGesture()
+        steering = true
         return rest
+    }
+
+    /** A tap, a nudge, or the start of a drag: every detent between here and [rest] may play again. */
+    private fun startGesture() {
+        detents = DetentProgress.startingAt(lastNeedle, rest.compareTo(lastNeedle).coerceIn(-1, 1))
     }
 
     /** The needle has come to rest and the idle sway is starting. */
@@ -134,9 +155,12 @@ internal class CompassDialState(private val target: Float) {
      * play, or [DialHaptic.None] when nobody is steering.
      */
     fun onNeedleFrame(value: Float): DialHaptic {
-        val frame = nextDialFrame(lastNeedle, value, locked.value, target)
+        val frame = nextDialFrame(lastNeedle, value, locked.value, target, detents)
         lastNeedle = value
-        locked.value = frame.locked
+        detents = frame.progress
+        // Only a person can break the lock. Released inside the 8 to 12 degree band, the idle
+        // sway would otherwise carry the needle past 12 and flicker the glow on every swing.
+        locked.value = if (steering) frame.locked else locked.value || frame.locked
         return if (steering) frame.haptic else DialHaptic.None
     }
 
@@ -145,6 +169,7 @@ internal class CompassDialState(private val target: Float) {
 
     fun beginDrag() {
         dragging = true
+        dragJustStarted = true
         steering = true
     }
 

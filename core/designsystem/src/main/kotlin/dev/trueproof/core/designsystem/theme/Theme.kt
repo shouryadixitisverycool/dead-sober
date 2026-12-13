@@ -67,7 +67,7 @@ object TrueProofTheme {
         @ReadOnlyComposable
         get() = LocalTrueProofColors.current
 
-    /** Same as [LocalTrueProofHaptics]`.current`. */
+    /** The haptic engine provided through [LocalTrueProofHaptics]. */
     val haptics: HapticGuidanceController
         @Composable
         @ReadOnlyComposable
