@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +43,7 @@ import dev.trueproof.core.model.DistanceUnit
 import dev.trueproof.core.model.OpeningStatus
 import dev.trueproof.feature.onboarding.OnboardingPageColumn
 import dev.trueproof.feature.onboarding.parallax
-import dev.trueproof.feature.onboarding.rememberLoopProgress
+import dev.trueproof.core.designsystem.theme.rememberLoopProgress
 import dev.trueproof.feature.onboarding.sampleSpotSubtitle
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -63,7 +64,7 @@ internal fun OfflinePage(
         PageHeader(
             eyebrow = "OFFLINE FIRST",
             title = "Works in airplane mode.",
-            body = "Nearby spots live on your phone in tiny map tiles. Zero bars, still points.",
+            body = "Nearby spots live on your phone in tiny map tiles. Zero bars and it still points.",
             pageOffset = pageOffset,
         )
         TonalCard(Modifier.parallax(pageOffset, depth = 0.42f)) {
@@ -96,6 +97,7 @@ internal fun OfflinePage(
                 revealedSubtitle = sampleSpotSubtitle(distanceUnit),
                 openingStatus = OpeningStatus.OPEN,
                 onToggleReveal = { revealed = !revealed },
+                active = active,
             )
             SwitchRow(
                 title = "Keep names hidden by default",
@@ -152,6 +154,7 @@ private fun SwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,

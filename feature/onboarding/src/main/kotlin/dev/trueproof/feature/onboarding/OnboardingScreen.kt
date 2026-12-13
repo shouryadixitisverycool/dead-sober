@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import dev.trueproof.core.designsystem.components.ExpressivePageIndicator
 import dev.trueproof.core.designsystem.components.ExpressivePillButton
 import dev.trueproof.core.designsystem.theme.TrueProofMotion
+import dev.trueproof.core.designsystem.theme.rememberLoopProgress
 import dev.trueproof.core.designsystem.theme.TrueProofTheme
 import dev.trueproof.core.model.DemoCity
 import dev.trueproof.core.model.DistanceUnit
@@ -85,6 +87,8 @@ data class OnboardingUiState(
     val availableDemoCities: List<DemoCity> = emptyList(),
     val selectedDemoCityId: String = "nyc_east_village",
     val preCacheRequested: Boolean = true,
+    /** True once the system will no longer show the permission dialog ("Don't ask again"). */
+    val locationPermanentlyDenied: Boolean = false,
 )
 
 /**
@@ -93,6 +97,9 @@ data class OnboardingUiState(
  *
  * Stateless apart from the pager position and two bits of local demo state. Every user choice
  * goes straight out through a callback, so the caller owns persistence.
+ *
+ * @param onOpenAppSettings called instead of [onRequestLocationPermission] when
+ *   [OnboardingUiState.locationPermanentlyDenied] is true. Open the app's system settings page.
  */
 @Composable
 fun OnboardingScreen(
@@ -106,6 +113,7 @@ fun OnboardingScreen(
     onFinishWithLiveLocation: () -> Unit,
     onFinishWithDemoMode: (cityId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenAppSettings: () -> Unit = {},
 ) {
     OnboardingContent(
         state = state,
@@ -119,6 +127,7 @@ fun OnboardingScreen(
         onFinishWithLiveLocation = onFinishWithLiveLocation,
         onFinishWithDemoMode = onFinishWithDemoMode,
         modifier = modifier,
+        onOpenAppSettings = onOpenAppSettings,
     )
 }
 
@@ -135,6 +144,7 @@ internal fun OnboardingContent(
     onFinishWithLiveLocation: () -> Unit,
     onFinishWithDemoMode: (cityId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenAppSettings: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val dialState = remember { CompassDialState(HeroTargetBearing) }
@@ -204,17 +214,20 @@ internal fun OnboardingContent(
                         pageOffset = pageOffset,
                     )
 
-                    OnboardingPage.Launch -> LaunchPage(
-                        hasLocationPermission = state.hasLocationPermission,
-                        availableDemoCities = state.availableDemoCities,
-                        selectedDemoCityId = state.selectedDemoCityId,
-                        onSelectDemoCity = onSelectDemoCity,
-                        onLaunchDemo = {
-                            onFinishWithDemoMode(resolveDemoCityId(state.availableDemoCities, state.selectedDemoCityId))
-                        },
-                        active = active,
-                        pageOffset = pageOffset,
-                    )
+                    OnboardingPage.Launch -> {
+                        // Resolved once so the highlighted chip and the launched city always agree.
+                        val demoCity = resolveDemoCity(state.availableDemoCities, state.selectedDemoCityId)
+                        LaunchPage(
+                            hasLocationPermission = state.hasLocationPermission,
+                            locationPermanentlyDenied = state.locationPermanentlyDenied,
+                            availableDemoCities = state.availableDemoCities,
+                            selectedDemoCity = demoCity,
+                            onSelectDemoCity = onSelectDemoCity,
+                            onLaunchDemo = { demoCity?.let { onFinishWithDemoMode(it.id) } },
+                            active = active,
+                            pageOffset = pageOffset,
+                        )
+                    }
                 }
             }
 
@@ -222,12 +235,14 @@ internal fun OnboardingContent(
                 pagerState = pagerState,
                 page = currentPage,
                 hasLocationPermission = state.hasLocationPermission,
+                locationPermanentlyDenied = state.locationPermanentlyDenied,
                 onBack = { goTo(currentPage - 1) },
                 onSkip = { goTo(OnboardingPage.LastIndex) },
                 onPrimary = { action ->
                     when (action) {
                         PrimaryAction.Advance -> goTo(currentPage + 1)
                         PrimaryAction.RequestPermission -> onRequestLocationPermission()
+                        PrimaryAction.OpenSettings -> onOpenAppSettings()
                         PrimaryAction.FinishLive -> onFinishWithLiveLocation()
                     }
                 },
@@ -259,11 +274,12 @@ private fun OnboardingBottomBar(
     pagerState: PagerState,
     page: Int,
     hasLocationPermission: Boolean,
+    locationPermanentlyDenied: Boolean,
     onBack: () -> Unit,
     onSkip: () -> Unit,
     onPrimary: (PrimaryAction) -> Unit,
 ) {
-    val action = primaryActionFor(page, hasLocationPermission)
+    val action = primaryActionFor(page, hasLocationPermission, locationPermanentlyDenied)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
     val compact = maxWidth < 360.dp
     Column(
@@ -332,6 +348,7 @@ private fun PrimaryActionLabel(page: Int, action: PrimaryAction, compact: Boolea
     ) {
         when (action) {
             PrimaryAction.RequestPermission -> Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(20.dp))
+            PrimaryAction.OpenSettings -> Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(20.dp))
             PrimaryAction.FinishLive -> {
                 // Celebratory check badge, inverted from the pill colors.
                 val pill = MaterialTheme.colorScheme.primary
@@ -404,6 +421,14 @@ private fun OfflineLightPreview() = PreviewHost(ThemeMode.LIGHT, 2)
 @Preview(name = "Launch, AMOLED, granted", showBackground = true, widthDp = 393, heightDp = 852)
 @Composable
 private fun LaunchAmoledPreview() = PreviewHost(ThemeMode.AMOLED, 3, PreviewState.copy(hasLocationPermission = true))
+
+@Preview(name = "Launch, light, location blocked", showBackground = true, widthDp = 393, heightDp = 852)
+@Composable
+private fun LaunchDeniedPreview() = PreviewHost(ThemeMode.LIGHT, 3, PreviewState.copy(locationPermanentlyDenied = true))
+
+@Preview(name = "Launch, dark, no demo cities", showBackground = true, widthDp = 393, heightDp = 852)
+@Composable
+private fun LaunchNoCitiesPreview() = PreviewHost(ThemeMode.DARK, 3, OnboardingUiState())
 
 @Preview(name = "Pour, small phone", showBackground = true, widthDp = 320, heightDp = 568)
 @Composable

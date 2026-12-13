@@ -39,4 +39,5 @@ dependencies {
     api(libs.androidx.graphics.shapes)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    testImplementation(libs.junit)
 }

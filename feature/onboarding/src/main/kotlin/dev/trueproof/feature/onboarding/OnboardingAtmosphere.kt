@@ -1,8 +1,5 @@
 package dev.trueproof.feature.onboarding
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,8 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,25 +37,6 @@ import dev.trueproof.core.designsystem.theme.addTo
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.min
-
-/**
- * A 0..1 sawtooth that only ticks while [active]. Pages pass `active = false` when they are off
- * screen, so their ambient loops stop costing frames. Pausing keeps the current value, so a page
- * picks up where it left off.
- */
-@Composable
-internal fun rememberLoopProgress(active: Boolean, periodMillis: Int): State<Float> {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(active, periodMillis) {
-        if (!active) return@LaunchedEffect
-        while (true) {
-            val remaining = ((1f - progress.value) * periodMillis).toInt().coerceAtLeast(1)
-            progress.animateTo(1f, tween(remaining, easing = LinearEasing))
-            progress.snapTo(0f)
-        }
-    }
-    return progress.asState()
-}
 
 /**
  * Layered parallax for page content. [pageOffset] is how far this page sits from the settled

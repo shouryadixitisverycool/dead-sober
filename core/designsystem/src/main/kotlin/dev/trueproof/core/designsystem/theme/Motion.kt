@@ -1,8 +1,15 @@
 package dev.trueproof.core.designsystem.theme
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 
 /**
  * Spring tokens. Springs keep their velocity when a target changes mid-flight, so a fast swipe
@@ -39,4 +46,23 @@ object TrueProofMotion {
      */
     fun <T> NeedleSpring(): SpringSpec<T> =
         spring(dampingRatio = 0.55f, stiffness = 140f)
+}
+
+/**
+ * A 0..1 sawtooth that only ticks while [active]. Callers pass `active = false` when they are off
+ * screen, so ambient loops stop costing frames. Pausing keeps the current value, so a loop picks
+ * up where it left off.
+ */
+@Composable
+fun rememberLoopProgress(active: Boolean, periodMillis: Int): State<Float> {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(active, periodMillis) {
+        if (!active) return@LaunchedEffect
+        while (true) {
+            val remaining = ((1f - progress.value) * periodMillis).toInt().coerceAtLeast(1)
+            progress.animateTo(1f, tween(remaining, easing = LinearEasing))
+            progress.snapTo(0f)
+        }
+    }
+    return progress.asState()
 }

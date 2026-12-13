@@ -47,7 +47,9 @@ class OnboardingScreenshotTest {
                 Shot(theme, page, base, "${theme.name.lowercase()}_page$page")
             }
         } + Shot(ThemeMode.DARK, 3, base.copy(hasLocationPermission = true), "dark_page3_granted") +
-            Shot(ThemeMode.DARK, 1, base.copy(selectedCategory = PoiCategory.BREWERY), "dark_page1_brewery")
+            Shot(ThemeMode.DARK, 1, base.copy(selectedCategory = PoiCategory.BREWERY), "dark_page1_brewery") +
+            Shot(ThemeMode.LIGHT, 3, base.copy(locationPermanentlyDenied = true), "light_page3_blocked") +
+            Shot(ThemeMode.DARK, 3, OnboardingUiState(), "dark_page3_no_cities")
     }
 
     @Test

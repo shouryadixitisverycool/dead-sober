@@ -5,6 +5,7 @@ import dev.trueproof.core.model.DistanceUnit
 import dev.trueproof.core.model.GeoPoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,10 +50,29 @@ class OnboardingLogicTest {
     }
 
     @Test
-    fun `demo city keeps a valid pick and falls back otherwise`() {
-        assertEquals("london_soho", resolveDemoCityId(cities, "london_soho"))
-        assertEquals("nyc_east_village", resolveDemoCityId(cities, "atlantis"))
-        assertEquals("atlantis", resolveDemoCityId(emptyList(), "atlantis"))
+    fun `permanently denied location sends people to settings`() {
+        val last = OnboardingPage.LastIndex
+        assertEquals(PrimaryAction.OpenSettings, primaryActionFor(last, hasLocationPermission = false, locationPermanentlyDenied = true))
+        // A grant (say, after a trip to settings) beats a stale denied flag.
+        assertEquals(PrimaryAction.FinishLive, primaryActionFor(last, hasLocationPermission = true, locationPermanentlyDenied = true))
+        // Earlier pages are unaffected.
+        assertEquals(PrimaryAction.Advance, primaryActionFor(1, hasLocationPermission = false, locationPermanentlyDenied = true))
+        assertEquals("Open settings", primaryActionLabel(last, PrimaryAction.OpenSettings))
+        assertEquals("Open settings", primaryActionLabel(last, PrimaryAction.OpenSettings, compact = true))
+    }
+
+    @Test
+    fun `launch eyebrow follows permission state`() {
+        assertEquals("LAST STEP", launchEyebrow(hasLocationPermission = false, locationPermanentlyDenied = false))
+        assertEquals("LOCATION IS OFF", launchEyebrow(hasLocationPermission = false, locationPermanentlyDenied = true))
+        assertEquals("YOU'RE ALL SET", launchEyebrow(hasLocationPermission = true, locationPermanentlyDenied = true))
+    }
+
+    @Test
+    fun `demo city keeps a valid pick, falls back to the first, and is null when there are none`() {
+        assertEquals("london_soho", resolveDemoCity(cities, "london_soho")?.id)
+        assertEquals("nyc_east_village", resolveDemoCity(cities, "atlantis")?.id)
+        assertNull(resolveDemoCity(emptyList(), "nyc_east_village"))
     }
 
     @Test
@@ -72,6 +92,47 @@ class OnboardingLogicTest {
         // Unbounded angles keep accumulating after several turns.
         assertEquals(710f, nextNeedleAngle(730f, 350f), 0.01f)
         assertEquals(-30f, nextNeedleAngle(10f, 330f), 0.01f)
+    }
+
+    @Test
+    fun `aiming at 24 from 380 stays on the same winding`() {
+        // 380 is 20 on the dial. The old code stored rest as 24 and swayed the needle 356 degrees back.
+        assertEquals(384f, nextNeedleAngle(380f, 24f), 0.01f)
+
+        val dial = CompassDialState(target = 0f)
+        // Drag clockwise once round and past north: 90, 180, 270, 350, then 20 and 24.
+        listOf(90f, 180f, 270f, 350f, 20f, 24f).forEach { dial.retarget(it) }
+        assertEquals(384f, dial.rest, 0.01f)
+        val (high, low) = dial.swayTargets()
+        assertEquals(388f, high, 0.01f)
+        assertEquals(380f, low, 0.01f)
+    }
+
+    @Test
+    fun `accessibility nudges turn the same aim the gestures use`() {
+        val dial = CompassDialState(target = 350f)
+        assertEquals(365f, dial.nudgeBy(CompassDialState.AccessibilityStepDegrees), 0.01f)
+        assertEquals(350f, dial.nudgeBy(-CompassDialState.AccessibilityStepDegrees), 0.01f)
+        // A touch at 10 after nudging past north keeps winding forward rather than back.
+        dial.nudgeBy(15f)
+        assertEquals(370f, dial.retarget(10f), 0.01f)
+    }
+
+    @Test
+    fun `drag state pauses and releases cleanly`() {
+        val dial = CompassDialState(target = 42f)
+        dial.beginDrag()
+        assertTrue(dial.dragging)
+        dial.endInteraction()
+        assertFalse(dial.dragging)
+        assertEquals(1, dial.interactions)
+    }
+
+    @Test
+    fun `spoken heading reads naturally`() {
+        assertEquals("42 degrees, northeast", spokenHeading(42f, aligned = false))
+        assertEquals("0 degrees, north, locked on", spokenHeading(359.8f, aligned = true))
+        assertEquals("225 degrees, southwest", spokenHeading(-135f, aligned = false))
     }
 
     @Test

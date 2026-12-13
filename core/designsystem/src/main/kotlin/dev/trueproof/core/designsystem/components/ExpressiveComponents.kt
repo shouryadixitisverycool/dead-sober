@@ -5,13 +5,8 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -81,7 +76,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.trueproof.core.designsystem.theme.TrueProofMotion
 import dev.trueproof.core.designsystem.theme.TrueProofTheme
+import dev.trueproof.core.designsystem.theme.ensureContrast
 import dev.trueproof.core.designsystem.theme.eyebrow
+import dev.trueproof.core.designsystem.theme.rememberLoopProgress
 import dev.trueproof.core.designsystem.theme.readoutMedium
 import dev.trueproof.core.designsystem.theme.tabular
 import dev.trueproof.core.model.OpeningStatus
@@ -321,10 +318,11 @@ fun OpeningStatusPill(
                 .size(7.dp)
                 .background(tint, CircleShape),
         )
+        // The dot carries the status color. The label stays onSurface so it clears 4.5:1 on any palette.
         Text(
             text = style.label,
             style = MaterialTheme.typography.labelMedium,
-            color = tint,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
         )
     }
@@ -347,8 +345,11 @@ fun RedactedRevealBar(
     openingStatus: OpeningStatus,
     onToggleReveal: () -> Unit,
     modifier: Modifier = Modifier,
+    active: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // Primary is a mid-tone in some palettes (Amber Proof Light copper hits 4.2:1 here), so nudge it.
+    val revealAccent = scheme.primary.ensureContrast(scheme.surfaceContainerHigh)
     val container by animateColorAsState(
         targetValue = if (revealed) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh,
         animationSpec = TrueProofMotion.ExpressiveEffects(),
@@ -396,6 +397,7 @@ fun RedactedRevealBar(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     RedactedBlocks(
+                        active = active,
                         modifier = Modifier
                             .weight(1f)
                             .animateEnterExit(exit = shrinkHorizontally(tween(220), Alignment.Start) + fadeOut(tween(160))),
@@ -407,13 +409,13 @@ fun RedactedRevealBar(
                         Icon(
                             Icons.Rounded.Visibility,
                             contentDescription = null,
-                            tint = scheme.primary,
+                            tint = revealAccent,
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
                             "TAP TO REVEAL",
                             style = MaterialTheme.typography.eyebrow,
-                            color = scheme.primary,
+                            color = revealAccent,
                             maxLines = 1,
                         )
                     }
@@ -461,25 +463,23 @@ private fun RevealedVenue(title: String, subtitle: String?, status: OpeningStatu
     }
 }
 
-/** Two rows of censor blocks with a moving sheen. Drawn on one canvas; the sheen only redraws. */
+/**
+ * Two rows of solid censor bars with a sheen running across them. Bars use full-strength
+ * onSurface with near-square corners so they read as blacked-out text, not a loading skeleton.
+ * One canvas; the sheen only redraws, and it stops when [active] is false.
+ */
 @Composable
-private fun RedactedBlocks(modifier: Modifier = Modifier) {
+private fun RedactedBlocks(active: Boolean, modifier: Modifier = Modifier) {
     val block = MaterialTheme.colorScheme.onSurface
     val sheenColor = MaterialTheme.colorScheme.primary
-    val sheen = rememberInfiniteTransition(label = "sheen")
-    val sweep by sheen.animateFloat(
-        initialValue = -0.4f,
-        targetValue = 1.4f,
-        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
-        label = "sweep",
-    )
+    val sweep = rememberLoopProgress(active, periodMillis = 2200)
     Canvas(
         modifier
             .height(40.dp)
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
     ) {
         drawRedactedRows(block)
-        val x = size.width * sweep
+        val x = size.width * (-0.4f + 1.8f * sweep.value)
         val band = size.width * 0.35f
         drawRect(
             brush = Brush.horizontalGradient(
@@ -501,7 +501,7 @@ private fun DrawScope.drawRedactedRows(color: Color) {
     val gap = 6.dp.toPx()
     val topHeight = 18.dp.toPx()
     val bottomHeight = 12.dp.toPx()
-    val radius = CornerRadius(4.dp.toPx())
+    val radius = CornerRadius(2.dp.toPx())
     fun row(fractions: FloatArray, y: Float, h: Float, alpha: Float) {
         var x = 0f
         for (f in fractions) {
@@ -510,8 +510,8 @@ private fun DrawScope.drawRedactedRows(color: Color) {
             x += w + gap
         }
     }
-    row(TopRow, 0f, topHeight, 0.92f)
-    row(BottomRow, size.height - bottomHeight, bottomHeight, 0.5f)
+    row(TopRow, 0f, topHeight, 1f)
+    row(BottomRow, size.height - bottomHeight, bottomHeight, 0.8f)
 }
 
 // endregion

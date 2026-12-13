@@ -52,7 +52,7 @@ internal fun HeroPage(
         PageHeader(
             eyebrow = "TRUEPROOF",
             title = "Never wander dry.",
-            body = "One needle, one job. It points at the closest liquor store and ignores everything else.",
+            body = "It points at the closest liquor store. One tap changes what it hunts.",
             pageOffset = pageOffset,
             titleStyle = MaterialTheme.typography.displayMedium,
             centered = true,

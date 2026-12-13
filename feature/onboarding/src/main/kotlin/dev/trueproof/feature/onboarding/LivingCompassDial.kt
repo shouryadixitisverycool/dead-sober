@@ -45,7 +45,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.trueproof.core.designsystem.theme.ScallopedCookieShape
 import dev.trueproof.core.designsystem.theme.TrueProofMotion
+import dev.trueproof.core.designsystem.theme.rememberLoopProgress
 import dev.trueproof.core.designsystem.theme.TrueProofTheme
 import dev.trueproof.core.designsystem.theme.eyebrow
 import dev.trueproof.core.designsystem.theme.tabular
@@ -72,25 +76,66 @@ import kotlin.math.sin
 internal const val HeroTargetBearing = 42f
 
 /**
- * Needle state for the hero dial. The angle is unbounded (it can be 725 degrees) so the spring
- * always takes the short way round; [heading] is the 0..360 view of it.
+ * Needle controller for the hero dial. Drag, tap, and accessibility actions all go through it.
+ *
+ * Both [needle] and [rest] are unbounded angles on the same winding (a needle that went round
+ * once sits near 400, not 40). Keeping [rest] unbounded is what stops the idle sway from
+ * unwinding a full turn backwards after you drag across north.
  */
 @Stable
 internal class CompassDialState(private val target: Float) {
     val needle = Animatable(0f)
+
     var dragging by mutableStateOf(false)
+        private set
+
+    /** Bumped after every gesture or action. Restarts the idle sway timer. */
     var interactions by mutableIntStateOf(0)
+        private set
+
+    /** Unbounded angle the needle settles on and sways around. Also the latest aim. */
     var rest by mutableFloatStateOf(target)
+        private set
 
     val heading: Float get() = GeoMath.normalizeAngle360(needle.value)
     val wholeDegrees: State<Int> = derivedStateOf { Math.round(heading) % 360 }
     val aligned: State<Boolean> = derivedStateOf { isAligned(needle.value, target) }
+
+    /** Aims at a compass angle, the short way from the current aim. Returns the new goal. */
+    fun retarget(compassDegrees: Float): Float {
+        rest = nextNeedleAngle(rest, compassDegrees)
+        return rest
+    }
+
+    /** Turns the aim by [deltaDegrees], positive is clockwise. Returns the new goal. */
+    fun nudgeBy(deltaDegrees: Float): Float {
+        rest += deltaDegrees
+        return rest
+    }
+
+    /** The two ends of the idle sway, on the same winding as [rest]. */
+    fun swayTargets(amplitude: Float = SwayDegrees): Pair<Float, Float> = (rest + amplitude) to (rest - amplitude)
+
+    fun beginDrag() {
+        dragging = true
+    }
+
+    fun endInteraction() {
+        dragging = false
+        interactions++
+    }
+
+    companion object {
+        const val SwayDegrees = 4f
+        const val AccessibilityStepDegrees = 15f
+    }
 }
 
 /**
  * Hero centerpiece: a slow-turning scalloped badge around a live compass dial. Drag or tap
- * anywhere on it and the needle springs to your finger. Left alone, it swings back toward the
- * target and breathes a few degrees either way, like a real needle that never quite settles.
+ * anywhere on it and the needle springs to your finger. Left alone, it settles and sways a few
+ * degrees either way, like a real needle that never quite stops. TalkBack users get the heading
+ * read out and two actions to turn it.
  */
 @Composable
 internal fun LivingCompassDial(
@@ -102,9 +147,9 @@ internal fun LivingCompassDial(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
 
-    // Intro sweep, then idle breathing. Restarts after every drag; a new drag cancels it.
-    LaunchedEffect(state.interactions, active) {
-        if (!active) return@LaunchedEffect
+    // Intro sweep, then idle sway. Paused while a finger is down; restarts after every interaction.
+    LaunchedEffect(state.interactions, active, state.dragging) {
+        if (!active || state.dragging) return@LaunchedEffect
         if (state.interactions == 0) {
             delay(220)
             state.needle.animateTo(state.rest, TrueProofMotion.NeedleSpring())
@@ -112,8 +157,9 @@ internal fun LivingCompassDial(
             delay(1400)
         }
         while (true) {
-            state.needle.animateTo(state.rest + 4f, tween(2600, easing = FastOutSlowInEasing))
-            state.needle.animateTo(state.rest - 4f, tween(2600, easing = FastOutSlowInEasing))
+            val (high, low) = state.swayTargets()
+            state.needle.animateTo(high, tween(2600, easing = FastOutSlowInEasing))
+            state.needle.animateTo(low, tween(2600, easing = FastOutSlowInEasing))
         }
     }
 
@@ -142,43 +188,42 @@ internal fun LivingCompassDial(
     )
     val badgeColor = MaterialTheme.colorScheme.primaryContainer
 
-    fun pointAt(position: Offset, width: Float, height: Float) {
-        val angle = angleFromCenterDegrees(position.x - width / 2f, position.y - height / 2f)
-        val next = nextNeedleAngle(state.needle.value, angle)
-        scope.launch { state.needle.animateTo(next, TrueProofMotion.NeedleSpring()) }
+    // Every source of movement ends here, so there is only ever one live goal for the spring.
+    fun springTo(goal: Float) {
+        scope.launch { state.needle.animateTo(goal, TrueProofMotion.NeedleSpring()) }
+    }
+
+    fun aimAt(position: Offset, width: Float, height: Float) {
+        springTo(state.retarget(angleFromCenterDegrees(position.x - width / 2f, position.y - height / 2f)))
+    }
+
+    fun nudge(delta: Float) {
+        springTo(state.nudgeBy(delta))
+        state.endInteraction()
     }
 
     Box(
         modifier = modifier
             .size(dialSize)
-            .semantics { contentDescription = "Compass dial. Drag to turn the needle." }
             .pointerInput(state) {
                 detectTapGestures { offset ->
-                    pointAt(offset, size.width.toFloat(), size.height.toFloat())
-                    state.rest = GeoMath.normalizeAngle360(angleFromCenterDegrees(offset.x - size.width / 2f, offset.y - size.height / 2f))
-                    state.interactions++
+                    aimAt(offset, size.width.toFloat(), size.height.toFloat())
+                    state.endInteraction()
                 }
             }
             .pointerInput(state) {
                 detectDragGestures(
                     onDragStart = { offset ->
-                        state.dragging = true
-                        pointAt(offset, size.width.toFloat(), size.height.toFloat())
+                        state.beginDrag()
+                        aimAt(offset, size.width.toFloat(), size.height.toFloat())
                     },
                     onDrag = { change, _ ->
                         change.consume()
-                        pointAt(change.position, size.width.toFloat(), size.height.toFloat())
+                        aimAt(change.position, size.width.toFloat(), size.height.toFloat())
                     },
-                    onDragEnd = {
-                        state.dragging = false
-                        state.rest = state.heading
-                        state.interactions++
-                    },
-                    onDragCancel = {
-                        state.dragging = false
-                        state.rest = state.heading
-                        state.interactions++
-                    },
+                    // The needle keeps springing to the last aim; release only restarts the sway timer.
+                    onDragEnd = { state.endInteraction() },
+                    onDragCancel = { state.endInteraction() },
                 )
             },
         contentAlignment = Alignment.Center,
@@ -203,7 +248,35 @@ internal fun LivingCompassDial(
                 .fillMaxSize()
                 .padding(dialSize * 0.1f),
         )
+        DialSemantics(state = state, onNudge = ::nudge, modifier = Modifier.matchParentSize())
     }
+}
+
+/**
+ * Accessibility layer over the dial. Lives in its own small composable so the per-degree
+ * recomposition it needs for [stateDescription] stays out of the dial itself.
+ */
+@Composable
+private fun DialSemantics(state: CompassDialState, onNudge: (Float) -> Unit, modifier: Modifier) {
+    val degrees by state.wholeDegrees
+    val aligned by state.aligned
+    val step = CompassDialState.AccessibilityStepDegrees
+    Box(
+        modifier.semantics {
+            contentDescription = "Compass dial"
+            stateDescription = spokenHeading(degrees.toFloat(), aligned)
+            customActions = listOf(
+                CustomAccessibilityAction("Turn clockwise") {
+                    onNudge(step)
+                    true
+                },
+                CustomAccessibilityAction("Turn counterclockwise") {
+                    onNudge(-step)
+                    true
+                },
+            )
+        },
+    )
 }
 
 @Composable

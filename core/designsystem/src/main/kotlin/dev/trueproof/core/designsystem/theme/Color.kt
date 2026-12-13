@@ -7,6 +7,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Raw palette tokens. Screens should read colors from [androidx.compose.material3.MaterialTheme]
@@ -222,4 +226,28 @@ internal fun trueProofColorsFor(scheme: ColorScheme, isDark: Boolean, usesBrandP
 
 val LocalTrueProofColors = staticCompositionLocalOf {
     trueProofColorsFor(AmberProofDarkScheme, isDark = true, usesBrandPalette = true)
+}
+
+/** WCAG 2.x contrast ratio between two opaque colors, from 1 to 21. */
+fun contrastRatio(a: Color, b: Color): Float {
+    val la = a.luminance()
+    val lb = b.luminance()
+    return (max(la, lb) + 0.05f) / (min(la, lb) + 0.05f)
+}
+
+/**
+ * Returns this color, or the closest version of it (blended toward black on light backgrounds,
+ * toward white on dark ones) that reaches [minRatio] against [background]. Keeps accent text
+ * readable on any palette, including wallpaper-derived dynamic ones.
+ */
+fun Color.ensureContrast(background: Color, minRatio: Float = 4.5f): Color {
+    if (contrastRatio(this, background) >= minRatio) return this
+    val toward = if (background.luminance() > 0.18f) Color.Black else Color.White
+    var lo = 0f
+    var hi = 1f
+    repeat(14) {
+        val mid = (lo + hi) / 2f
+        if (contrastRatio(lerp(this, toward, mid), background) >= minRatio) hi = mid else lo = mid
+    }
+    return lerp(this, toward, hi)
 }

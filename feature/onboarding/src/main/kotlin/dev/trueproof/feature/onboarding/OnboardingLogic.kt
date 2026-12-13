@@ -26,18 +26,29 @@ internal enum class OnboardingPage {
 internal enum class PrimaryAction {
     Advance,
     RequestPermission,
+    OpenSettings,
     FinishLive,
 }
 
-internal fun primaryActionFor(page: Int, hasLocationPermission: Boolean): PrimaryAction = when {
+/**
+ * A granted permission always wins. A permanently denied one can't be asked for again from the
+ * app, so the button sends people to system settings instead of a dialog that never shows.
+ */
+internal fun primaryActionFor(
+    page: Int,
+    hasLocationPermission: Boolean,
+    locationPermanentlyDenied: Boolean = false,
+): PrimaryAction = when {
     page < OnboardingPage.LastIndex -> PrimaryAction.Advance
     hasLocationPermission -> PrimaryAction.FinishLive
+    locationPermanentlyDenied -> PrimaryAction.OpenSettings
     else -> PrimaryAction.RequestPermission
 }
 
 /** [compact] drops the tail of long labels so the pill fits next to Back on a 320dp phone. */
 internal fun primaryActionLabel(page: Int, action: PrimaryAction, compact: Boolean = false): String = when (action) {
     PrimaryAction.RequestPermission -> if (compact) "Allow location" else "Allow location & start"
+    PrimaryAction.OpenSettings -> "Open settings"
     PrimaryAction.FinishLive -> "Point me there"
     PrimaryAction.Advance -> if (page == OnboardingPage.Hero.ordinal) "Show me how" else "Next"
 }
@@ -47,13 +58,17 @@ internal fun canGoBack(page: Int): Boolean = page > 0
 internal fun canSkip(page: Int): Boolean = page < OnboardingPage.LastIndex
 
 /**
- * Picks the demo city to launch. Keeps the user's pick when it exists, otherwise falls back to
- * the first city on offer, otherwise trusts the stored id so the data layer can resolve it.
+ * The demo city the Launch page shows as selected and launches. Keeps the user's pick when it is
+ * on offer, otherwise the first city. Null when there are no cities, which hides the demo card.
  */
-internal fun resolveDemoCityId(available: List<DemoCity>, selectedId: String): String = when {
-    available.isEmpty() -> selectedId
-    available.any { it.id == selectedId } -> selectedId
-    else -> available.first().id
+internal fun resolveDemoCity(available: List<DemoCity>, selectedId: String): DemoCity? =
+    available.firstOrNull { it.id == selectedId } ?: available.firstOrNull()
+
+/** Eyebrow above the Launch page headline for the current permission state. */
+internal fun launchEyebrow(hasLocationPermission: Boolean, locationPermanentlyDenied: Boolean): String = when {
+    hasLocationPermission -> "YOU'RE ALL SET"
+    locationPermanentlyDenied -> "LOCATION IS OFF"
+    else -> "LAST STEP"
 }
 
 /**
@@ -87,6 +102,17 @@ internal fun cardinalFor(degrees: Float): String {
     val normalized = GeoMath.normalizeAngle360(degrees)
     val index = ((normalized + 22.5f) / 45f).toInt() % Winds.size
     return Winds[index]
+}
+
+private val SpokenWinds = arrayOf(
+    "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest",
+)
+
+/** Heading as TalkBack should say it, e.g. `42 degrees, northeast, locked on`. */
+internal fun spokenHeading(degrees: Float, aligned: Boolean): String {
+    val whole = GeoMath.normalizeAngle360(degrees).roundToInt() % 360
+    val wind = SpokenWinds[Winds.indexOf(cardinalFor(degrees))]
+    return if (aligned) "$whole degrees, $wind, locked on" else "$whole degrees, $wind"
 }
 
 /** Three-digit heading with a degree sign, e.g. `042°`. Always the same width. */

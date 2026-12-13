@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.LocationCity
+import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material3.FilterChip
@@ -51,14 +52,16 @@ import dev.trueproof.core.designsystem.theme.TrueProofTheme
 import dev.trueproof.core.designsystem.theme.eyebrow
 import dev.trueproof.core.model.DemoCity
 import dev.trueproof.feature.onboarding.OnboardingPageColumn
+import dev.trueproof.feature.onboarding.launchEyebrow
 import dev.trueproof.feature.onboarding.parallax
-import dev.trueproof.feature.onboarding.rememberLoopProgress
+import dev.trueproof.core.designsystem.theme.rememberLoopProgress
 
 @Composable
 internal fun LaunchPage(
     hasLocationPermission: Boolean,
+    locationPermanentlyDenied: Boolean,
     availableDemoCities: List<DemoCity>,
-    selectedDemoCityId: String,
+    selectedDemoCity: DemoCity?,
     onSelectDemoCity: (String) -> Unit,
     onLaunchDemo: () -> Unit,
     active: Boolean,
@@ -68,23 +71,31 @@ internal fun LaunchPage(
     OnboardingPageColumn(modifier, spacing = 20.dp) {
         PinBeacon(
             granted = hasLocationPermission,
+            blocked = locationPermanentlyDenied && !hasLocationPermission,
             active = active,
             modifier = Modifier.parallax(pageOffset, depth = 0.5f),
         )
         PageHeader(
-            eyebrow = if (hasLocationPermission) "YOU'RE ALL SET" else "LAST STEP",
+            eyebrow = launchEyebrow(hasLocationPermission, locationPermanentlyDenied),
             title = "Lock your bearing.",
-            body = "GPS and compass readings never leave your phone. No Play Services, no tracking, no account.",
+            body = if (locationPermanentlyDenied && !hasLocationPermission) {
+                "Location is blocked for TrueProof. Turn it on in Settings, or borrow a demo city below."
+            } else {
+                "GPS and compass readings never leave your phone. No Play Services, no tracking, no account."
+            },
             pageOffset = pageOffset,
             centered = true,
         )
-        DemoCard(
-            cities = availableDemoCities,
-            selectedId = selectedDemoCityId,
-            onSelect = onSelectDemoCity,
-            onLaunch = onLaunchDemo,
-            modifier = Modifier.parallax(pageOffset, depth = 0.62f),
-        )
+        // No cities means nothing to launch, so no card rather than an empty one.
+        if (availableDemoCities.isNotEmpty() && selectedDemoCity != null) {
+            DemoCard(
+                cities = availableDemoCities,
+                selected = selectedDemoCity,
+                onSelect = onSelectDemoCity,
+                onLaunch = onLaunchDemo,
+                modifier = Modifier.parallax(pageOffset, depth = 0.62f),
+            )
+        }
     }
 }
 
@@ -93,7 +104,7 @@ internal fun LaunchPage(
  * is allowed.
  */
 @Composable
-private fun PinBeacon(granted: Boolean, active: Boolean, modifier: Modifier = Modifier) {
+private fun PinBeacon(granted: Boolean, blocked: Boolean, active: Boolean, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val pulse = rememberLoopProgress(active, periodMillis = 2600)
     val spin = rememberLoopProgress(active, periodMillis = 30_000)
@@ -116,7 +127,13 @@ private fun PinBeacon(granted: Boolean, active: Boolean, modifier: Modifier = Mo
     Box(
         modifier = modifier
             .size(176.dp)
-            .semantics { contentDescription = if (granted) "Location allowed" else "Location not allowed yet" }
+            .semantics {
+                contentDescription = when {
+                    granted -> "Location allowed"
+                    blocked -> "Location blocked in settings"
+                    else -> "Location not allowed yet"
+                }
+            }
             .drawWithCache {
                 val minR = 46.dp.toPx()
                 val maxR = size.minDimension / 2f
@@ -140,16 +157,20 @@ private fun PinBeacon(granted: Boolean, active: Boolean, modifier: Modifier = Mo
                 .background(badge, CompassBadgeShape),
         )
         AnimatedContent(
-            targetState = granted,
+            targetState = when {
+                granted -> Icons.Rounded.Check
+                blocked -> Icons.Rounded.LocationOff
+                else -> Icons.Rounded.NearMe
+            },
             transitionSpec = {
                 (scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 500f), initialScale = 0.4f) +
                     fadeIn(TrueProofMotion.ExpressiveFastEffects()))
                     .togetherWith(scaleOut(TrueProofMotion.ExpressiveFastSpatial(), targetScale = 0.6f) + fadeOut(TrueProofMotion.ExpressiveFastEffects()))
             },
             label = "pinIcon",
-        ) { isGranted ->
+        ) { icon ->
             Icon(
-                imageVector = if (isGranted) Icons.Rounded.Check else Icons.Rounded.NearMe,
+                imageVector = icon,
                 contentDescription = null,
                 tint = onBadge,
                 modifier = Modifier.size(40.dp),
@@ -161,7 +182,7 @@ private fun PinBeacon(granted: Boolean, active: Boolean, modifier: Modifier = Mo
 @Composable
 private fun DemoCard(
     cities: List<DemoCity>,
-    selectedId: String,
+    selected: DemoCity,
     onSelect: (String) -> Unit,
     onLaunch: () -> Unit,
     modifier: Modifier = Modifier,
@@ -182,38 +203,35 @@ private fun DemoCard(
                     color = MaterialTheme.colorScheme.secondary,
                 )
                 Text(
-                    "Borrow a city. The compass works the same, we just fake the GPS.",
+                    "Borrow a city. The compass works the same. We just fake the GPS.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (cities.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(cities, key = { it.id }) { city ->
-                        val selected = city.id == selectedId
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelect(city.id) },
-                            label = { Text(city.name, maxLines = 1) },
-                            leadingIcon = {
-                                Icon(
-                                    if (selected) Icons.Rounded.Check else Icons.Rounded.LocationCity,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                )
-                            },
-                            shape = CircleShape,
-                        )
-                    }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(cities, key = { it.id }) { city ->
+                    val isSelected = city.id == selected.id
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelect(city.id) },
+                        label = { Text(city.name, maxLines = 1) },
+                        leadingIcon = {
+                            Icon(
+                                if (isSelected) Icons.Rounded.Check else Icons.Rounded.LocationCity,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        },
+                        shape = CircleShape,
+                    )
                 }
             }
-            val city = cities.firstOrNull { it.id == selectedId }
-            if (city != null && city.subtitle.isNotBlank()) {
+            if (selected.subtitle.isNotBlank()) {
                 AnimatedContent(
-                    targetState = city.subtitle,
+                    targetState = selected.subtitle,
                     transitionSpec = {
                         fadeIn(TrueProofMotion.ExpressiveEffects()) togetherWith fadeOut(TrueProofMotion.ExpressiveFastEffects())
                     },
