@@ -69,12 +69,13 @@ class AppStateTest {
 
     @Test
     fun `finishing with demo mode saves the chosen city`() {
-        val draft = OnboardingDraft(PoiCategory.BREWERY, true, DistanceUnit.METRIC, preCache = true, demoCityId = "x")
+        val draft = OnboardingDraft(PoiCategory.BREWERY, true, DistanceUnit.METRIC, preCache = false, demoCityId = "x")
         val saved = draft.finishWithDemoMode(UserPreferences(themeMode = ThemeMode.LIGHT), "london_soho")
         assertTrue(saved.onboardingCompleted)
         assertTrue(saved.demoModeEnabled)
         assertEquals("london_soho", saved.demoCityId)
         assertEquals(PoiCategory.BREWERY, saved.selectedCategory)
+        assertFalse(saved.autoPrefetchOnWifi)
         // Settings onboarding doesn't touch are kept.
         assertEquals(ThemeMode.LIGHT, saved.themeMode)
     }

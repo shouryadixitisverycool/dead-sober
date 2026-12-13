@@ -63,8 +63,9 @@ fun TrueProofApp(
     val shouldShowRationale = { activity?.shouldShowLocationRationale() ?: false }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
-        appViewModel.refreshLocationPermission(shouldShowRationale(), afterRequest = true)
+    ) { results ->
+        // An interrupted dialog returns an empty map. That is not a denial.
+        appViewModel.refreshLocationPermission(shouldShowRationale(), afterRequest = results.isNotEmpty())
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         appViewModel.refreshLocationPermission(shouldShowRationale())

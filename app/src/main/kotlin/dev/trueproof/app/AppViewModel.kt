@@ -73,8 +73,8 @@ class AppViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // A failed write leaves onboardingCompleted unset, so first-run users stay put.
-                // A replaying user still returns to the compass with their old settings.
+                // Nothing was saved. Keep the draft and stay on onboarding so the user can retry.
+                return@launch
             }
             savedState[KEY_DRAFT] = null
             savedState[KEY_REPLAYING] = false
@@ -82,12 +82,15 @@ class AppViewModel(
     }
 
     /**
-     * Re-reads the permission. Call after a request returns (with [afterRequest]) and on every
-     * resume, since the user may have changed it in system settings.
+     * Re-reads the permission. Call on every resume, since the user may have changed it in system
+     * settings, and after a request returns. Pass [afterRequest] only when the dialog produced an
+     * answer: a cancelled request returns an empty result and says nothing about the user's choice.
      */
     fun refreshLocationPermission(shouldShowRationale: Boolean, afterRequest: Boolean = false) {
         if (afterRequest) savedState[KEY_REQUESTED_ONCE] = true
         val granted = locationEngine.hasLocationPermission()
+        // After a later revoke in settings, Android shows the dialog again, so start from scratch.
+        if (granted) savedState[KEY_REQUESTED_ONCE] = false
         val requestedOnce = savedState.get<Boolean>(KEY_REQUESTED_ONCE) ?: false
         mutablePermission.value = LocationPermissionState(
             granted = granted,

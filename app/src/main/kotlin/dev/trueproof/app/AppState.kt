@@ -68,6 +68,7 @@ data class OnboardingDraft(
         selectedCategory = category,
         distanceUnit = distanceUnit,
         mysteryModeDefault = mysteryMode,
+        autoPrefetchOnWifi = preCache,
     )
 
     fun toUiState(permission: LocationPermissionState, cities: List<DemoCity>): OnboardingUiState =

@@ -67,6 +67,47 @@ class AppViewModelTest {
     }
 
     @Test
+    fun `a cancelled request is not a denial`() {
+        val vm = viewModel()
+        // The launcher hands back an empty map when the dialog is interrupted, so TrueProofApp
+        // passes afterRequest = false. No rationale yet must not read as "Don't ask again".
+        vm.refreshLocationPermission(shouldShowRationale = false, afterRequest = emptyMap<String, Boolean>().isNotEmpty())
+        assertFalse(vm.locationPermission.value.permanentlyDenied)
+    }
+
+    @Test
+    fun `a grant clears the denial history`() {
+        val vm = viewModel()
+        vm.refreshLocationPermission(shouldShowRationale = false, afterRequest = true)
+        assertTrue(vm.locationPermission.value.permanentlyDenied)
+
+        location.granted = true
+        vm.refreshLocationPermission(shouldShowRationale = false)
+        assertTrue(vm.locationPermission.value.granted)
+
+        // Revoked later in system settings. Android will show the dialog again, so we may ask.
+        location.granted = false
+        vm.refreshLocationPermission(shouldShowRationale = false)
+        assertEquals(LocationPermissionState(granted = false, permanentlyDenied = false), vm.locationPermission.value)
+    }
+
+    @Test
+    fun `a failed write keeps the draft and the replay`() {
+        val vm = viewModel()
+        prefs.emit(UserPreferences(onboardingCompleted = true, selectedCategory = PoiCategory.COFFEE))
+        vm.startReplay()
+        vm.editDraft { it.copy(category = PoiCategory.BREWERY) }
+        prefs.failWrites = true
+
+        vm.finishWithLiveLocation()
+
+        assertEquals(PoiCategory.COFFEE, prefs.current.selectedCategory)
+        assertEquals(PoiCategory.BREWERY, vm.draft.value?.category)
+        assertTrue(vm.replayingOnboarding.value)
+        assertEquals(AppDestination.Onboarding, resolveDestination(vm.preferences.value, vm.replayingOnboarding.value))
+    }
+
+    @Test
     fun `requested-once survives process death`() {
         val saved = SavedStateHandle()
         viewModel(saved).refreshLocationPermission(shouldShowRationale = false, afterRequest = true)
@@ -118,6 +159,7 @@ class AppViewModelTest {
 private class FakePreferences : PreferencesRepository {
     private val state = MutableStateFlow<UserPreferences?>(null)
     val current: UserPreferences get() = checkNotNull(state.value)
+    var failWrites = false
 
     fun emit(value: UserPreferences) {
         state.value = value
@@ -126,6 +168,7 @@ private class FakePreferences : PreferencesRepository {
     override val preferences: Flow<UserPreferences> = state.filterNotNull()
 
     override suspend fun update(transform: (UserPreferences) -> UserPreferences) {
+        if (failWrites) throw java.io.IOException("disk full")
         state.value = transform(state.value ?: UserPreferences())
     }
 }
