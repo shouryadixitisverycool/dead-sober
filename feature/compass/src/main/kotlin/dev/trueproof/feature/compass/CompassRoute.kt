@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +31,11 @@ fun CompassRoute(
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
-    val dismiss = { panel = null }
+    fun showPanel(next: Panel?) {
+        viewModel.onSoftTap()
+        panel = next
+    }
+    val dismiss = { showPanel(null) }
     LifecycleResumeEffect(viewModel) {
         viewModel.setActive(true)
         onPauseOrDispose { viewModel.setActive(false) }
@@ -43,18 +48,27 @@ fun CompassRoute(
     }
     CompassScreen(
         state = state,
-        onOpenPacks = { panel = Panel.Packs },
-        onCalibrate = { panel = Panel.Calibration },
-        onSettings = { panel = Panel.Settings },
-        onChangeCategory = { panel = Panel.Categories },
-        onRequestLocationPermission = onRequestLocationPermission,
+        onOpenPacks = { showPanel(Panel.Packs) },
+        onCalibrate = { showPanel(Panel.Calibration) },
+        onSettings = { showPanel(Panel.Settings) },
+        onChangeCategory = { showPanel(Panel.Categories) },
+        onRequestLocationPermission = {
+            viewModel.onSoftTap()
+            onRequestLocationPermission()
+        },
         onSimulateHeadingDrag = viewModel::onSimulateHeadingDrag,
         onNextTarget = viewModel::selectNextTarget,
         onPreviousTarget = viewModel::selectPreviousTarget,
         onToggleReveal = viewModel::toggleReveal,
         onToggleUnit = viewModel::toggleDistanceUnit,
-        onDirections = { context.openDirections(it) },
-        onShare = { context.share(it) },
+        onDirections = {
+            viewModel.onSoftTap()
+            context.openDirections(it)
+        },
+        onShare = {
+            viewModel.onSoftTap()
+            context.share(it)
+        },
         modifier = modifier,
     )
     when (panel) {
@@ -65,7 +79,7 @@ fun CompassRoute(
             onToggleOpen = viewModel::toggleOpenNowOnly,
             onSelectSpot = {
                 viewModel.selectTarget(it)
-                dismiss()
+                panel = null
             },
             onDismiss = dismiss,
         )
@@ -81,6 +95,7 @@ fun CompassRoute(
             onDelete = viewModel::deletePack,
             onClear = viewModel::clearCache,
             onRefresh = viewModel::refreshNearby,
+            onSoftTap = viewModel::onSoftTap,
             onDismiss = dismiss,
         )
         Panel.Settings -> SettingsSheet(
@@ -91,7 +106,7 @@ fun CompassRoute(
             onDynamic = viewModel::setDynamicColorEnabled,
             onMystery = viewModel::setMysteryModeDefault,
             onTrueNorth = viewModel::setTrueNorthEnabled,
-            onHaptics = viewModel::setHapticGuidanceEnabled,
+            onHaptics = viewModel::setHapticIntensity,
             onDemo = viewModel::setDemoModeEnabled,
             onCity = viewModel::setDemoCity,
             onReplay = {
@@ -100,7 +115,13 @@ fun CompassRoute(
             },
             onDismiss = dismiss,
         )
-        Panel.Calibration -> CalibrationDialog(state.compassReading?.accuracy, state.canSimulateHeading, dismiss)
+        Panel.Calibration -> {
+            DisposableEffect(viewModel) {
+                viewModel.onCalibrationSheetOpenChanged(true)
+                onDispose { viewModel.onCalibrationSheetOpenChanged(false) }
+            }
+            CalibrationDialog(state.compassReading?.accuracy, state.canSimulateHeading, dismiss)
+        }
         null -> Unit
     }
 }

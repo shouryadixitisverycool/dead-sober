@@ -10,6 +10,7 @@ import dev.trueproof.core.model.DistanceUnit
 import dev.trueproof.core.model.GeoMath
 import dev.trueproof.core.model.GeoPoint
 import dev.trueproof.core.model.HapticGuidanceController
+import dev.trueproof.core.model.HapticIntensity
 import dev.trueproof.core.model.LocationEngine
 import dev.trueproof.core.model.LocationReading
 import dev.trueproof.core.model.OfflinePackManager
@@ -29,10 +30,12 @@ import dev.trueproof.core.model.UserPreferences
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -52,8 +55,12 @@ class CompassViewModelTest {
     private lateinit var vm: CompassViewModel
     private val state get() = vm.uiState.value
 
-    private fun scenario(active: Boolean = true, block: suspend TestScope.() -> Unit) = runTest {
-        vm = CompassViewModel(compass, location, haptics, pois, packs, prefs, StandardTestDispatcher(testScheduler))
+    private fun scenario(
+        active: Boolean = true,
+        engine: CompassEngine = compass,
+        block: suspend TestScope.() -> Unit,
+    ) = runTest {
+        vm = CompassViewModel(engine, location, haptics, pois, packs, prefs, StandardTestDispatcher(testScheduler))
         try {
             if (active) vm.setActive(true)
             runCurrent()
@@ -117,6 +124,7 @@ class CompassViewModelTest {
             vm.toggleReveal()
             assertTrue(awaitItem().isTargetRevealed)
             assertEquals(2, haptics.reveals)
+            assertEquals(1, haptics.mysteryHides)
             vm.selectPreviousTarget()
             val previous = awaitItem()
             assertEquals(2L, previous.target?.poi?.id)
@@ -129,7 +137,20 @@ class CompassViewModelTest {
             assertEquals(1L, awaitItem().target?.poi?.id)
             vm.selectTarget(404)
             expectNoEvents()
+            assertEquals(3, haptics.targetSteps)
+            assertEquals(1, haptics.categories)
+            assertEquals(1, haptics.mysteryHides)
+            assertEquals(0, haptics.softTaps)
         }
+    }
+
+    @Test
+    fun singleSpotHasNoStepperFeedback() = scenario {
+        pois.spots.value = listOf(spot(1, 80.0))
+        runCurrent()
+        vm.selectNextTarget()
+        vm.selectPreviousTarget()
+        assertEquals(0, haptics.targetSteps)
     }
 
     @Test
@@ -155,6 +176,8 @@ class CompassViewModelTest {
         runCurrent()
         assertEquals(DistanceUnit.IMPERIAL, prefs.preferences.value.distanceUnit)
         assertEquals(DistanceUnit.IMPERIAL, state.preferences.distanceUnit)
+        assertEquals(2, haptics.unitToggles)
+        assertEquals(0, haptics.softTaps)
     }
 
     @Test
@@ -185,12 +208,182 @@ class CompassViewModelTest {
     }
 
     @Test
-    fun cardinalDetentsCountCrossingsNotDepartures() = scenario {
-        for (degrees in listOf(359f, 0f, 1f, 91f, 180f, 271f, 269f)) {
+    fun cardinalDetentsCountCrossingsNotDeparturesAndReplaceOrdinaryTicks() = scenario {
+        for (degrees in listOf(359f, 0f, 4f, 356f, 1f, 91f, 180f, 274f, 269f)) {
             compass.turn(degrees)
             runCurrent()
         }
-        assertEquals(5, haptics.detents)
+        assertEquals(3, haptics.northDetents)
+        assertEquals(4, haptics.cardinalDetents)
+        assertEquals(0, haptics.dialTicks)
+    }
+
+    @Test
+    fun bezelTicksOnLandingOrCrossingEveryNonCardinalMarkInBothDirections() = scenario {
+        var ticks = 0
+        for (degrees in (345 downTo 0 step 15) + (15..360 step 15)) {
+            compass.turn(degrees.toFloat())
+            runCurrent()
+            if (degrees % 90 != 0) ticks++
+            assertEquals("At $degrees degrees", ticks, haptics.dialTicks)
+        }
+        assertEquals(2, haptics.northDetents)
+        assertEquals(6, haptics.cardinalDetents)
+        for (degrees in listOf(14.9f, 15.1f, 19f, 15f, 14.9f)) {
+            compass.turn(degrees)
+            runCurrent()
+        }
+        assertEquals(ticks + 2, haptics.dialTicks)
+    }
+
+    @Test
+    fun dialJitterPlaysOnceUntilMoreThanThreeDegreesAway() = scenario(active = false) {
+        compass.turn(29.8f)
+        vm.setActive(true)
+        runCurrent()
+        for (degrees in listOf(30.2f, 29.8f, 30.2f, 33f, 29.8f)) {
+            compass.turn(degrees)
+            runCurrent()
+        }
+        assertEquals(1, haptics.dialTicks)
+        compass.turn(26.9f)
+        runCurrent()
+        compass.turn(30f)
+        runCurrent()
+        assertEquals(2, haptics.dialTicks)
+    }
+
+    @Test
+    fun northJitterStraddlingZeroPlaysOnceUntilOutsideTheBand() = scenario {
+        for (degrees in listOf(359.8f, 0.2f, 359.8f, 0.2f, 3f, 359.8f)) {
+            compass.turn(degrees)
+            runCurrent()
+        }
+        assertEquals(1, haptics.northDetents)
+        compass.turn(356.9f)
+        runCurrent()
+        compass.turn(0.2f)
+        runCurrent()
+        assertEquals(2, haptics.northDetents)
+        assertEquals(0, haptics.dialTicks)
+    }
+
+    @Test
+    fun changingNorthReferenceResetsTheBaselineWithoutDetents() = scenario {
+        compass.readings.value = compass.readings.value.copy(headingDegrees = 14f, isTrueNorth = false)
+        runCurrent()
+        compass.readings.value = compass.readings.value.copy(headingDegrees = 16f, isTrueNorth = true)
+        runCurrent()
+        assertEquals(0, haptics.northDetents)
+        assertEquals(0, haptics.dialTicks)
+        compass.turn(14f)
+        runCurrent()
+        assertEquals(1, haptics.dialTicks)
+    }
+
+    @Test
+    fun newLockGetsGraceEvenInsideTheApproachConeAndGpsFixesDoNotPostponeIt() = scenario {
+        advanceTimeBy(250)
+        compass.turn(10f)
+        runCurrent()
+        assertEquals(1, haptics.locks)
+        advanceTimeBy(200)
+        pois.spots.value = listOf(spot(1, 37.0))
+        advanceTimeBy(100)
+        assertTrue(haptics.approachPulses.isEmpty())
+        runCurrent()
+        assertEquals(listOf(37.0), haptics.approachPulses)
+        pois.spots.value = listOf(spot(1, 37.0), spot(2, 37.0))
+        runCurrent()
+        vm.selectNextTarget()
+        advanceTimeBy(300)
+        assertEquals(2, haptics.locks)
+        assertEquals(listOf(37.0), haptics.approachPulses)
+        runCurrent()
+        assertEquals(listOf(37.0, 37.0), haptics.approachPulses)
+    }
+
+    @Test
+    fun approachUsesTwentyDegreeConeAndStopsWhenTurnedAwayOrPaused() = scenario {
+        // 350° to 10° across north is exactly 20°, outside the tighter lock-on cone.
+        assertFalse(state.isAligned)
+        advanceTimeBy(300)
+        assertTrue(haptics.approachPulses.isEmpty())
+        runCurrent()
+        assertEquals(listOf(38.4), haptics.approachPulses)
+        advanceTimeBy(1_000)
+        assertTrue(haptics.approachPulses.size > 1)
+        compass.turn(349.9f)
+        runCurrent()
+        haptics.approachPulses.clear()
+        advanceTimeBy(4_000)
+        compass.turn(30.1f)
+        runCurrent()
+        assertTrue(haptics.approachPulses.isEmpty())
+        compass.turn(30f)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(listOf(38.4), haptics.approachPulses)
+        vm.setActive(false)
+        advanceTimeBy(4_000)
+        assertEquals(listOf(38.4), haptics.approachPulses)
+        vm.setActive(true)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(listOf(38.4, 38.4), haptics.approachPulses)
+    }
+
+    @Test
+    fun approachRespectsDistanceLimitsArrivalHysteresisAndTargetLoss() = scenario {
+        compass.turn(10f)
+        runCurrent()
+        haptics.approachPulses.clear()
+        for (meters in listOf(150.01, 150.0, 25.0001, 25.0, 18.0, 45.0)) {
+            pois.spots.value = listOf(spot(1, meters))
+            advanceTimeBy(300)
+            runCurrent()
+        }
+        assertTrue(state.hasArrived)
+        advanceTimeBy(4_000)
+        assertEquals(listOf(150.0, 25.0001), haptics.approachPulses)
+        pois.spots.value = listOf(spot(1, 45.1))
+        advanceTimeBy(300)
+        runCurrent()
+        pois.spots.value = emptyList()
+        advanceTimeBy(4_000)
+        assertEquals(listOf(150.0, 25.0001, 45.1), haptics.approachPulses)
+    }
+
+    @Test
+    fun restoredCalibrationDialogIgnoresFirstHighReading() = scenario(active = false) {
+        vm.onCalibrationSheetOpenChanged(true)
+        vm.setActive(true)
+        runCurrent()
+        assertEquals(SensorAccuracy.HIGH, state.compassReading?.accuracy)
+        assertEquals(0, haptics.calibrationCompletes)
+    }
+
+    @Test
+    fun calibrationOnlyCompletesOnRisingHighAccuracyWhileOpen() = scenario {
+        fun accuracy(value: SensorAccuracy) {
+            compass.readings.value = compass.readings.value.copy(accuracy = value)
+            runCurrent()
+        }
+        accuracy(SensorAccuracy.LOW)
+        accuracy(SensorAccuracy.HIGH)
+        vm.onCalibrationSheetOpenChanged(true)
+        compass.turn(351f)
+        runCurrent()
+        assertEquals(0, haptics.calibrationCompletes)
+        accuracy(SensorAccuracy.MEDIUM)
+        accuracy(SensorAccuracy.HIGH)
+        compass.turn(352f)
+        runCurrent()
+        assertEquals(1, haptics.calibrationCompletes)
+        vm.onCalibrationSheetOpenChanged(false)
+        accuracy(SensorAccuracy.LOW)
+        accuracy(SensorAccuracy.HIGH)
+        assertEquals(1, haptics.calibrationCompletes)
     }
 
     @Test
@@ -354,6 +547,29 @@ class CompassViewModelTest {
     }
 
     @Test
+    fun packFeedbackSkipsReplayedStatusCacheHitsAndRepeatedTerminalStates() {
+        packs.syncProgress.value = SyncProgress.Completed(10, fromCache = false)
+        scenario {
+            fun progress(value: SyncProgress) {
+                packs.syncProgress.value = value
+                runCurrent()
+            }
+            progress(SyncProgress.Completed(20, fromCache = true))
+            assertEquals(0, haptics.packCompletes)
+            progress(SyncProgress.Downloading("Here", 0.9f, "Saving"))
+            progress(SyncProgress.Completed(30, fromCache = false))
+            progress(SyncProgress.Completed(31, fromCache = false))
+            assertEquals(1, haptics.packCompletes)
+            progress(SyncProgress.Failed("Offline", true))
+            progress(SyncProgress.Failed("Still offline", false))
+            assertEquals(1, haptics.errors)
+            progress(SyncProgress.Idle)
+            progress(SyncProgress.Failed("Offline", false))
+            assertEquals(2, haptics.errors)
+        }
+    }
+
+    @Test
     fun packsUseCurrentCenterAndReportProgressStorageAndDeletion() = scenario {
         vm.uiState.test {
             awaitItem()
@@ -373,6 +589,7 @@ class CompassViewModelTest {
             vm.clearCache()
             runCurrent()
             assertTrue(awaitItem().storageStats.packs.isEmpty())
+            assertEquals(5, haptics.softTaps)
         }
     }
 
@@ -391,6 +608,83 @@ class CompassViewModelTest {
             assertNull(state.target)
             assertNull(state.location)
         }
+    }
+
+    @Test
+    fun intensityPreviewsImmediatelyAndPersistsBothSettingsEvenWhenStartingOff() {
+        prefs.preferences.value = UserPreferences(hapticGuidanceEnabled = false, hapticIntensity = HapticIntensity.OFF)
+        scenario {
+            assertFalse(haptics.active)
+            assertEquals(HapticIntensity.OFF, haptics.lastIntensity)
+            assertTrue(haptics.approachPulses.isEmpty())
+            val levels = listOf(HapticIntensity.SUBTLE, HapticIntensity.BALANCED, HapticIntensity.CRISP)
+            for ((index, level) in levels.withIndex()) {
+                vm.setHapticIntensity(level)
+                assertEquals(levels.take(index + 1), haptics.intensityPreviews)
+                runCurrent()
+                assertEquals(level, prefs.preferences.value.hapticIntensity)
+                assertTrue(prefs.preferences.value.hapticGuidanceEnabled)
+                assertTrue(haptics.active)
+                assertEquals(level, haptics.lastIntensity)
+            }
+            vm.setHapticIntensity(HapticIntensity.OFF)
+            runCurrent()
+            assertEquals(levels, haptics.intensityPreviews)
+            assertFalse(haptics.active)
+            assertEquals(HapticIntensity.OFF, haptics.lastIntensity)
+            assertFalse(state.preferences.hapticGuidanceEnabled)
+            assertEquals(HapticIntensity.OFF, state.preferences.hapticIntensity)
+            haptics.approachPulses.clear()
+            advanceTimeBy(4_000)
+            assertTrue(haptics.approachPulses.isEmpty())
+        }
+    }
+
+    @Test
+    fun legacyToggleKeepsConfiguredStrengthOrEnablesBalancedWithoutPreview() = scenario {
+        prefs.preferences.value = UserPreferences(hapticIntensity = HapticIntensity.CRISP)
+        runCurrent()
+        assertEquals(HapticIntensity.CRISP, haptics.lastIntensity)
+        vm.setHapticGuidanceEnabled(true)
+        runCurrent()
+        assertEquals(HapticIntensity.CRISP, state.preferences.hapticIntensity)
+        vm.setHapticGuidanceEnabled(false)
+        runCurrent()
+        assertEquals(HapticIntensity.OFF, haptics.lastIntensity)
+        vm.setHapticGuidanceEnabled(true)
+        runCurrent()
+        assertEquals(HapticIntensity.BALANCED, haptics.lastIntensity)
+        assertTrue(haptics.active)
+        assertTrue(haptics.intensityPreviews.isEmpty())
+    }
+
+    @Test
+    fun rapidOpenNowTapsFlipPersistedValueAndReportBothDirections() = scenario {
+        vm.toggleOpenNowOnly()
+        vm.toggleOpenNowOnly()
+        runCurrent()
+        assertFalse(prefs.preferences.value.openNowOnly)
+        assertFalse(state.preferences.openNowOnly)
+        assertEquals(listOf(true, false), haptics.switchToggles)
+    }
+
+    @Test
+    fun switchesReportDirectionAndSelectionsTapOnce() = scenario {
+        vm.toggleOpenNowOnly()
+        runCurrent()
+        vm.setOpenNowOnly(false)
+        vm.setMysteryModeDefault(false)
+        vm.setDynamicColorEnabled(false)
+        vm.setTrueNorthEnabled(false)
+        vm.setDemoModeEnabled(true)
+        vm.setAutoPrefetchOnWifi(false)
+        runCurrent()
+        assertEquals(listOf(true, false, false, false, false, true, false), haptics.switchToggles)
+        assertEquals(0, haptics.softTaps)
+        vm.setThemeMode(ThemeMode.LIGHT)
+        vm.setDemoCity("second")
+        vm.onSoftTap()
+        assertEquals(3, haptics.softTaps)
     }
 
     @Test
@@ -421,7 +715,37 @@ class CompassViewModelTest {
         vm.setActive(true)
         runCurrent()
         assertEquals(112f, state.headingDegrees)
+        assertEquals(0, haptics.northDetents)
+        assertEquals(0, haptics.cardinalDetents)
+        assertEquals(0, haptics.dialTicks)
         assertEquals(1, pois.refreshes.size)
+    }
+
+    @Test
+    fun resumeWaitsForAFreshHeadingBeforePulsingOrCheckingCrossings() {
+        val delayed = object : CompassEngine by compass {
+            override val readings = MutableSharedFlow<CompassReading>()
+        }
+        scenario(engine = delayed) {
+            val sample = compass.readings.value
+            delayed.readings.emit(sample)
+            advanceTimeBy(301)
+            assertEquals(listOf(38.4), haptics.approachPulses)
+            vm.setActive(false)
+            runCurrent()
+            vm.setActive(true)
+            advanceTimeBy(4_000)
+            assertNull(state.compassReading)
+            assertEquals(listOf(38.4), haptics.approachPulses)
+            delayed.readings.emit(sample.copy(headingDegrees = 14f))
+            advanceTimeBy(301)
+            assertEquals(0, haptics.northDetents)
+            assertEquals(0, haptics.dialTicks)
+            assertEquals(listOf(38.4, 38.4), haptics.approachPulses)
+            delayed.readings.emit(sample.copy(headingDegrees = 16f))
+            runCurrent()
+            assertEquals(1, haptics.dialTicks)
+        }
     }
 }
 
@@ -466,16 +790,45 @@ private class FakeLocation : LocationEngine {
 private class FakeHaptics : HapticGuidanceController {
     var active = true
     var locks = 0
-    var detents = 0
+    var dialTicks = 0
+    var northDetents = 0
+    var cardinalDetents = 0
+    val approachPulses = mutableListOf<Double>()
     var reveals = 0
+    var mysteryHides = 0
     var arrivals = 0
     var categories = 0
+    var targetSteps = 0
+    var unitToggles = 0
+    val switchToggles = mutableListOf<Boolean>()
+    var softTaps = 0
+    var packCompletes = 0
+    var calibrationCompletes = 0
+    var errors = 0
+    val intensityPreviews = mutableListOf<HapticIntensity>()
+    var lastIntensity: HapticIntensity? = null
+
     override fun setEnabled(enabled: Boolean) { active = enabled }
+    override fun setIntensity(intensity: HapticIntensity) { lastIntensity = intensity }
+    override fun onIntensityPreview(intensity: HapticIntensity) { intensityPreviews += intensity }
     override fun onTargetAlignedLock() { locks++ }
-    override fun onCardinalDetent() { detents++ }
+    override fun onDialTick() { dialTicks++ }
+    override fun onCardinalDetent() = onCardinalDetent(isNorth = false)
+    override fun onCardinalDetent(isNorth: Boolean) {
+        if (isNorth) northDetents++ else cardinalDetents++
+    }
+    override fun onTargetApproachPulse(distanceMeters: Double) { approachPulses += distanceMeters }
     override fun onMysteryReveal() { reveals++ }
+    override fun onMysteryHide() { mysteryHides++ }
     override fun onTargetArrived() { arrivals++ }
     override fun onCategorySelect() { categories++ }
+    override fun onTargetStep() { targetSteps++ }
+    override fun onUnitToggle() { unitToggles++ }
+    override fun onSwitchToggle(checked: Boolean) { switchToggles += checked }
+    override fun onSoftTap() { softTaps++ }
+    override fun onPackDownloadComplete() { packCompletes++ }
+    override fun onCalibrationComplete() { calibrationCompletes++ }
+    override fun onErrorFeedback() { errors++ }
 }
 
 private class FakePreferences : PreferencesRepository {

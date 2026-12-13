@@ -47,9 +47,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,7 +146,7 @@ fun CompassScreen(
                         Metrics(
                             reading?.let { state.headingDegrees.roundToInt() % 360 },
                             target?.let { state.targetBearingDegrees.roundToInt() % 360 },
-                            state.isAligned, prefs.distanceUnit, prefs.hapticGuidanceEnabled, onToggleUnit,
+                            state.isAligned, prefs.distanceUnit, onToggleUnit,
                         )
                         CategoryButton(prefs.selectedCategory, onChangeCategory)
                     }
@@ -359,21 +357,12 @@ private fun Metrics(
     bearing: Int?,
     aligned: Boolean,
     unit: DistanceUnit,
-    haptics: Boolean,
     onToggle: () -> Unit,
 ) {
-    val feedback = LocalHapticFeedback.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         TonalMetricCard("Heading", heading?.let { "$it°" } ?: "···", modifier = Modifier.weight(1f))
         TonalMetricCard("Bearing", bearing?.let { "$it°" } ?: "···", highlighted = aligned, modifier = Modifier.weight(1f))
-        TonalMetricCard(
-            "Unit", unit.shortLabel,
-            onClick = {
-                if (haptics) feedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                onToggle()
-            },
-            modifier = Modifier.weight(1f),
-        )
+        TonalMetricCard("Unit", unit.shortLabel, onClick = onToggle, modifier = Modifier.weight(1f))
     }
 }
 

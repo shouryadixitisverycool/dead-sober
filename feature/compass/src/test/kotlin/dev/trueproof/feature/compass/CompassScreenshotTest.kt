@@ -8,12 +8,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import dev.trueproof.core.designsystem.theme.TrueProofTheme
 import dev.trueproof.core.model.GeoPoint
+import dev.trueproof.core.model.HapticIntensity
 import dev.trueproof.core.model.OpeningStatus
 import dev.trueproof.core.model.Poi
 import dev.trueproof.core.model.PoiCategory
@@ -50,6 +54,31 @@ class CompassScreenshotTest {
             "geo:40.73,-73.99?q=40.73,-73.99(Bar%20%26%20Grill%20%28SoHo%29)",
             directionsUri("40.73,-73.99", "Bar & Grill (SoHo)").toString(),
         )
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w320dp-h568dp-xhdpi")
+    fun compactSettingsLetsYouSampleEachHapticLevelIncludingTheCurrentOne() {
+        var preferences by mutableStateOf(UserPreferences())
+        val selections = mutableListOf<HapticIntensity>()
+        compose.setContent {
+            TrueProofTheme {
+                SettingsSheet(
+                    preferences, emptyList(), null,
+                    onTheme = {}, onDynamic = {}, onMystery = {}, onTrueNorth = {},
+                    onHaptics = {
+                        selections += it
+                        preferences = preferences.copy(hapticIntensity = it, hapticGuidanceEnabled = it != HapticIntensity.OFF)
+                    },
+                    onDemo = {}, onCity = {}, onReplay = {}, onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Balanced").performScrollTo().assertIsSelected().performClick()
+        HapticIntensity.entries.forEach { intensity ->
+            compose.onNodeWithText(intensity.label).assertIsDisplayed().performClick().assertIsSelected()
+        }
+        assertEquals(listOf(HapticIntensity.BALANCED) + HapticIntensity.entries, selections)
     }
 
     @Test

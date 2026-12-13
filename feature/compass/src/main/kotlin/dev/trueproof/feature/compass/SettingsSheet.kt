@@ -33,10 +33,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.trueproof.core.designsystem.theme.eyebrow
 import dev.trueproof.core.model.DemoCity
+import dev.trueproof.core.model.HapticIntensity
 import dev.trueproof.core.model.ThemeMode
 import dev.trueproof.core.model.UserPreferences
 
@@ -50,7 +53,7 @@ internal fun SettingsSheet(
     onDynamic: (Boolean) -> Unit,
     onMystery: (Boolean) -> Unit,
     onTrueNorth: (Boolean) -> Unit,
-    onHaptics: (Boolean) -> Unit,
+    onHaptics: (HapticIntensity) -> Unit,
     onDemo: (Boolean) -> Unit,
     onCity: (String) -> Unit,
     onReplay: () -> Unit,
@@ -63,27 +66,12 @@ internal fun SettingsSheet(
         ) {
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
             Text("THEME", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.eyebrow)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                ThemeMode.entries.forEachIndexed { index, mode ->
-                    SegmentedButton(
-                        selected = mode == preferences.themeMode,
-                        onClick = { onTheme(mode) },
-                        shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
-                        contentPadding = PaddingValues(horizontal = 3.dp),
-                        icon = {},
-                    ) {
-                        BasicText(
-                            text = when (mode) {
-                                ThemeMode.SYSTEM -> "System"
-                                ThemeMode.LIGHT -> "Light"
-                                ThemeMode.DARK -> "Dark"
-                                ThemeMode.AMOLED -> "AMOLED"
-                            },
-                            maxLines = 1,
-                            style = MaterialTheme.typography.labelLarge.copy(color = LocalContentColor.current),
-                            autoSize = TextAutoSize.StepBased(9.sp, 14.sp),
-                        )
-                    }
+            SettingSegments(ThemeMode.entries, preferences.themeMode, onTheme) { mode ->
+                when (mode) {
+                    ThemeMode.SYSTEM -> "System"
+                    ThemeMode.LIGHT -> "Light"
+                    ThemeMode.DARK -> "Dark"
+                    ThemeMode.AMOLED -> "AMOLED"
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -92,7 +80,14 @@ internal fun SettingsSheet(
             HorizontalDivider()
             SettingSwitch("Mystery mode", preferences.mysteryModeDefault, onMystery, "Hide each new spot until you tap.")
             SettingSwitch("True north", preferences.trueNorthEnabled, onTrueNorth, "Use geographic north instead of magnetic north.")
-            SettingSwitch("Haptic guidance", preferences.hapticGuidanceEnabled, onHaptics, "Feel a tap when you line up or arrive.")
+            HorizontalDivider()
+            Text("HAPTICS", Modifier.padding(top = 14.dp).semantics { heading() }, style = MaterialTheme.typography.eyebrow)
+            Text(
+                "Tap a level to try it. Sets the strength of dial ticks, lock-on snap, and proximity pulses.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SettingSegments(HapticIntensity.entries, preferences.hapticIntensity, onHaptics) { it.label }
             HorizontalDivider()
             SettingSwitch("Demo mode", preferences.demoModeEnabled, onDemo, "Pick a city and turn the dial by hand.")
             if (preferences.demoModeEnabled) {
@@ -115,6 +110,28 @@ internal fun SettingsSheet(
             ) {
                 Icon(Icons.Rounded.Replay, null)
                 Text("Replay onboarding", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> SettingSegments(options: List<T>, selected: T, onSelect: (T) -> Unit, label: (T) -> String) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = option == selected,
+                onClick = { onSelect(option) },
+                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                contentPadding = PaddingValues(horizontal = 3.dp),
+                icon = {},
+            ) {
+                BasicText(
+                    text = label(option),
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelLarge.copy(color = LocalContentColor.current),
+                    autoSize = TextAutoSize.StepBased(9.sp, 14.sp),
+                )
             }
         }
     }
