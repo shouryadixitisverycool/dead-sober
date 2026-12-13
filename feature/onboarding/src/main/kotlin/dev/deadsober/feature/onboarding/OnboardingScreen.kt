@@ -18,9 +18,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,6 +61,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -333,32 +335,34 @@ private fun OnboardingBottomBar(
             ) {
                 TextButton(onClick = onSkip) { Text("Skip") }
             }
-            Spacer(Modifier.weight(1f))
-            // Next and the permission steps get the pill's soft tap. Finishing plays the lock-on
-            // latch from onPrimary, so the tap stays off there.
-            ExpressivePillButton(
-                onClick = { onPrimary(action) },
-                enableHaptics = action != PrimaryAction.FinishLive,
-            ) {
-                AnimatedContent(
-                    // Keyed on the action, so the label only moves when it actually changes. Enum order
-                    // runs Advance first, so heading back from the last page slides the other way.
-                    targetState = action,
-                    transitionSpec = {
-                        val forward = targetState.ordinal >= initialState.ordinal
-                        val dir = if (forward) 1 else -1
-                        (
-                            slideInVertically(DeadSoberMotion.ExpressiveSpatial()) { it * dir / 2 } +
-                                fadeIn(DeadSoberMotion.ExpressiveEffects())
-                            ).togetherWith(
-                            slideOutVertically(DeadSoberMotion.ExpressiveSpatial()) { -it * dir / 2 } +
-                                fadeOut(DeadSoberMotion.ExpressiveFastEffects()),
-                        ).using(SizeTransform(clip = false) { _, _ -> DeadSoberMotion.ExpressiveSpatial() })
-                    },
-                    contentAlignment = Alignment.Center,
-                    label = "primaryAction",
-                ) { targetAction ->
-                    PrimaryActionLabel(targetAction)
+            // Takes whatever Back and Skip leave and pins the pill to the end. The pill is never
+            // wider than this, so at large text its label wraps instead of running off screen.
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                ExpressivePillButton(
+                    onClick = { onPrimary(action) },
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                    enableHaptics = action != PrimaryAction.FinishLive,
+                ) {
+                    AnimatedContent(
+                        // Keyed on the action, so the label only moves when it actually changes. Enum order
+                        // runs Advance first, so heading back from the last page slides the other way.
+                        targetState = action,
+                        transitionSpec = {
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            val dir = if (forward) 1 else -1
+                            (
+                                slideInVertically(DeadSoberMotion.ExpressiveSpatial()) { it * dir / 2 } +
+                                    fadeIn(DeadSoberMotion.ExpressiveEffects())
+                                ).togetherWith(
+                                slideOutVertically(DeadSoberMotion.ExpressiveSpatial()) { -it * dir / 2 } +
+                                    fadeOut(DeadSoberMotion.ExpressiveFastEffects()),
+                            ).using(SizeTransform(clip = false) { _, _ -> DeadSoberMotion.ExpressiveSpatial() })
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "primaryAction",
+                    ) { targetAction ->
+                        PrimaryActionLabel(targetAction)
+                    }
                 }
             }
         }
@@ -388,7 +392,13 @@ private fun PrimaryActionLabel(action: PrimaryAction) {
             }
             PrimaryAction.Advance -> Unit
         }
-        Text(primaryActionLabel(action), maxLines = 1)
+        Text(
+            primaryActionLabel(action),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f, fill = false),
+        )
         if (action == PrimaryAction.Advance) {
             Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(20.dp))
         }

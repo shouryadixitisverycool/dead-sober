@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -310,8 +311,14 @@ internal fun LivingCompassDial(
         DragHintArcs(
             color = hintColor,
             alpha = {
-                // Breathes slowly so the eye catches it, then fades out for good after the first touch.
-                hint * (0.45f + 0.25f * sin(badgeSpin.value * 2f * PI.toFloat() * 12f))
+                // Breathes between 70% and 100%, which keeps the arrows at 3:1 or better on every
+                // palette, then fades out for good after the first touch. Once faded, the spin clock
+                // is never read, so the layer stops redrawing every frame.
+                if (hint <= 0.01f) {
+                    0f
+                } else {
+                    hint * (0.85f + 0.15f * sin(badgeSpin.value * 2f * PI.toFloat() * 12f))
+                }
             },
             modifier = Modifier.matchParentSize(),
         )
@@ -351,14 +358,15 @@ private fun DragHintArcs(color: Color, alpha: () -> Float, modifier: Modifier) {
             val path = Path()
             // Screen angles, clockwise from 3 o'clock: 225 is upper-left, 45 is lower-right. Both clear
             // the target, which sits up and to the right.
-            val rect = androidx.compose.ui.geometry.Rect(c, radius)
+            val rect = Rect(c, radius)
             for (center in floatArrayOf(225f, 45f)) {
                 path.arcTo(rect, center - half, half * 2f, forceMoveTo = true)
                 arrow(path, center + half)
             }
             onDrawBehind {
                 val a = alpha()
-                if (a > 0.01f) drawPath(path, color.copy(alpha = a.coerceIn(0f, 1f)), style = stroke)
+                if (a <= 0.01f) return@onDrawBehind
+                drawPath(path, color.copy(alpha = a.coerceIn(0f, 1f)), style = stroke)
             }
         },
     )

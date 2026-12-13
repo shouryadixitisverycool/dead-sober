@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +42,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -93,26 +95,33 @@ private fun CategoryGrid(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalDeadSoberHaptics.current
-    val rows = remember { PoiCategory.entries.chunked(2) }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { category ->
-                    CategoryCard(
-                        category = category,
-                        selected = category == selected,
-                        onClick = {
-                            // Like the unit toggle, re-tapping the current pick stays silent.
-                            if (category != selected) haptics.onCategorySelect()
-                            onSelect(category)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Two columns need about 230dp of width per unit of font scale. Below that (a 320dp phone
+        // at 130% text, or most phones at 200%) names can't fit side by side, so stack them.
+        val columns = if (maxWidth / fontScale >= 230.dp) 2 else 1
+        val rows = remember(columns) { PoiCategory.entries.chunked(columns) }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            rows.forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { category ->
+                        CategoryCard(
+                            category = category,
+                            selected = category == selected,
+                            onClick = {
+                                // Like the unit toggle, re-tapping the current pick stays silent.
+                                if (category != selected) haptics.onCategorySelect()
+                                onSelect(category)
+                            },
+                            singleColumn = columns == 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -129,6 +138,7 @@ private fun CategoryCard(
     category: PoiCategory,
     selected: Boolean,
     onClick: () -> Unit,
+    singleColumn: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -249,13 +259,14 @@ private fun CategoryCard(
                     }
                 }
             }
-            // Shrinks a step or two on narrow phones instead of cutting "Late-Night Bites" short.
+            // Side by side, the name shrinks a step or two rather than wrap, so paired cards stay the
+            // same height. Stacked (large text), it can take a second line instead.
             val nameStyle = MaterialTheme.typography.titleMedium
             BasicText(
                 text = category.displayName,
                 style = nameStyle,
                 color = { content },
-                maxLines = 1,
+                maxLines = if (singleColumn) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
                 autoSize = TextAutoSize.StepBased(
                     minFontSize = 12.sp,

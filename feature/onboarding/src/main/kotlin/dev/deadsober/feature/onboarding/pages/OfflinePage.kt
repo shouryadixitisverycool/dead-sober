@@ -2,8 +2,20 @@ package dev.deadsober.feature.onboarding.pages
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Key
@@ -12,20 +24,6 @@ import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import dev.deadsober.core.designsystem.theme.DeadSoberMotion
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -46,18 +44,23 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.deadsober.core.designsystem.components.RedactedRevealBar
+import dev.deadsober.core.designsystem.theme.DeadSoberMotion
 import dev.deadsober.core.designsystem.theme.LocalDeadSoberHaptics
+import dev.deadsober.core.designsystem.theme.rememberLoopProgress
 import dev.deadsober.core.designsystem.theme.tabular
 import dev.deadsober.core.model.DistanceUnit
 import dev.deadsober.core.model.OpeningStatus
 import dev.deadsober.feature.onboarding.OnboardingPageColumn
 import dev.deadsober.feature.onboarding.parallax
-import dev.deadsober.core.designsystem.theme.rememberLoopProgress
 import dev.deadsober.feature.onboarding.sampleSpotSubtitle
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -82,7 +85,9 @@ internal fun OfflinePage(
             CacheStats()
             SwitchRow(
                 icon = Icons.Rounded.Wifi,
-                title = "Auto-cache",
+                // A zero-width space after the hyphen gives the line breaker a legal break there.
+                // Without it, large text split the word as "Auto-cac" / "he".
+                title = "Auto-\u200Bcache",
                 spokenLabel = "Auto-cache nearby spots on Wi-Fi",
                 checked = preCacheRequested,
                 onCheckedChange = onTogglePreCache,
@@ -121,22 +126,32 @@ private val Stats = listOf(
     CacheStat(Icons.Rounded.Key, "0 keys", "No API keys"),
 )
 
-/** Three small icon-and-number pills. Icons drop out when the card is too narrow to fit them. */
+/**
+ * Three small icon-and-number pills, centered on one row at normal text sizes. Each keeps its
+ * natural width, since weighting them would split a row evenly and squeeze the widest value.
+ *
+ * On a narrow card at normal text the icons drop out so all three still share one row. At large
+ * font scales the pills wrap onto more rows anyway, so the icons stay.
+ */
 @Composable
 private fun CacheStats() {
+    val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val showIcons = maxWidth >= 280.dp
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val showIcons = maxWidth >= 280.dp || fontScale >= 1.3f
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Stats.forEach { stat ->
                 Row(
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 36.dp)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
-                        .padding(horizontal = 8.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                         .clearAndSetSemantics { contentDescription = stat.spoken },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (showIcons) {
                         Icon(
@@ -150,7 +165,7 @@ private fun CacheStats() {
                         stat.value,
                         style = MaterialTheme.typography.labelLarge.tabular(),
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -223,7 +238,8 @@ private fun SwitchRow(
             title,
             style = MaterialTheme.typography.titleSmall,
             color = scheme.onSurface,
-            maxLines = 1,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
                 .clearAndSetSemantics {},
