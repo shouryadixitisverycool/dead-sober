@@ -1,7 +1,12 @@
 package dev.trueproof.core.data
 
 import android.content.Context
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import dev.trueproof.core.data.db.CacheGate
@@ -19,6 +24,7 @@ import dev.trueproof.core.model.DistanceUnit
 import dev.trueproof.core.model.GeoBoundingBox
 import dev.trueproof.core.model.GeoMath
 import dev.trueproof.core.model.GeoPoint
+import dev.trueproof.core.model.HapticIntensity
 import dev.trueproof.core.model.OpeningStatus
 import dev.trueproof.core.model.PoiCategory
 import dev.trueproof.core.model.PoiQueryResult
@@ -29,6 +35,7 @@ import dev.trueproof.core.model.UserPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -506,30 +513,100 @@ class TrueProofDatabaseAndRepositoryTest {
 
     @Test(timeout = 30_000)
     fun dataStoreRoundTripsEveryPreference() = runDbTest {
+        withPreferenceStore { store ->
+            val repo = DataStorePreferencesRepository(store)
+            assertEquals(UserPreferences(), repo.preferences.first())
+            val updated = UserPreferences(
+                onboardingCompleted = true,
+                selectedCategory = PoiCategory.BREWERY,
+                distanceUnit = DistanceUnit.METRIC,
+                mysteryModeDefault = false,
+                openNowOnly = true,
+                dynamicColorEnabled = false,
+                themeMode = ThemeMode.AMOLED,
+                hapticGuidanceEnabled = false,
+                trueNorthEnabled = false,
+                demoModeEnabled = true,
+                demoCityId = "tokyo_shibuya",
+                offlineStorageBudgetMb = 20,
+                autoPrefetchOnWifi = false,
+                hapticIntensity = HapticIntensity.OFF,
+            )
+            repo.update { updated }
+            assertEquals(updated, repo.preferences.first())
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun dataStoreKeepsLegacyHapticsFlagInSyncWithEveryIntensity() = runDbTest {
+        withPreferenceStore { store ->
+            val intensityKey = stringPreferencesKey("haptic_intensity")
+            val enabledKey = booleanPreferencesKey("haptic_guidance_enabled")
+            val repo = DataStorePreferencesRepository(store)
+            for (intensity in HapticIntensity.entries) {
+                repo.update { it.copy(hapticIntensity = intensity) }
+                val enabled = intensity != HapticIntensity.OFF
+                val raw = store.data.first()
+                assertEquals(intensity.name, raw[intensityKey])
+                assertEquals(enabled, raw[enabledKey])
+                assertEquals(
+                    UserPreferences(hapticGuidanceEnabled = enabled, hapticIntensity = intensity),
+                    repo.preferences.first(),
+                )
+            }
+
+            repo.update { it.copy(hapticGuidanceEnabled = false) }
+            assertEquals(HapticIntensity.OFF, repo.preferences.first().hapticIntensity)
+            repo.update { it.copy(hapticGuidanceEnabled = true) }
+            assertEquals(HapticIntensity.BALANCED, repo.preferences.first().hapticIntensity)
+
+            repo.update { it.copy(hapticGuidanceEnabled = false, hapticIntensity = HapticIntensity.CRISP) }
+            assertTrue(repo.preferences.first().hapticGuidanceEnabled)
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun dataStoreDerivesMissingOrUnknownIntensityFromLegacyHapticsFlag() = runDbTest {
+        withPreferenceStore { store ->
+            val intensityKey = stringPreferencesKey("haptic_intensity")
+            val enabledKey = booleanPreferencesKey("haptic_guidance_enabled")
+            val repo = DataStorePreferencesRepository(store)
+
+            for (enabled in listOf(true, false)) {
+                store.edit {
+                    it.remove(intensityKey)
+                    it[enabledKey] = enabled
+                }
+                val expected = if (enabled) HapticIntensity.BALANCED else HapticIntensity.OFF
+                assertEquals(expected, repo.preferences.first().hapticIntensity)
+                assertEquals(enabled, repo.preferences.first().hapticGuidanceEnabled)
+
+                store.edit { it[intensityKey] = "FUTURE_LEVEL" }
+                assertEquals(expected, repo.preferences.first().hapticIntensity)
+                repo.update { it.copy(trueNorthEnabled = false) }
+                assertEquals(expected.name, store.data.first()[intensityKey])
+                assertEquals(enabled, store.data.first()[enabledKey])
+            }
+
+            // A valid new key wins over a stale flag (for example after using an older build).
+            store.edit { it[intensityKey] = HapticIntensity.SUBTLE.name }
+            assertEquals(HapticIntensity.SUBTLE, repo.preferences.first().hapticIntensity)
+            assertTrue(repo.preferences.first().hapticGuidanceEnabled)
+        }
+    }
+
+    private suspend fun withPreferenceStore(test: suspend (DataStore<Preferences>) -> Unit) {
         val file = File(context.cacheDir, "prefs-${System.nanoTime()}.preferences_pb")
-        val store = PreferenceDataStoreFactory.create(
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-            produceFile = { file },
-        )
-        val repo = DataStorePreferencesRepository(store)
-        assertEquals(UserPreferences(), repo.preferences.first())
-        val updated = UserPreferences(
-            onboardingCompleted = true,
-            selectedCategory = PoiCategory.BREWERY,
-            distanceUnit = DistanceUnit.METRIC,
-            mysteryModeDefault = false,
-            openNowOnly = true,
-            dynamicColorEnabled = false,
-            themeMode = ThemeMode.AMOLED,
-            hapticGuidanceEnabled = false,
-            trueNorthEnabled = false,
-            demoModeEnabled = true,
-            demoCityId = "tokyo_shibuya",
-            offlineStorageBudgetMb = 20,
-            autoPrefetchOnWifi = false,
-        )
-        repo.update { updated }
-        assertEquals(updated, repo.preferences.first())
+        val job = SupervisorJob()
+        try {
+            test(PreferenceDataStoreFactory.create(
+                scope = CoroutineScope(job + Dispatchers.IO),
+                produceFile = { file },
+            ))
+        } finally {
+            job.cancelAndJoin()
+            file.delete()
+        }
     }
 
     @Test(timeout = 30_000)

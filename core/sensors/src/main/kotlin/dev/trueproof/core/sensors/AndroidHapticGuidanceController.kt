@@ -10,18 +10,41 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibrationEffect.Composition.PRIMITIVE_CLICK
 import android.os.VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+import android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_FALL
+import android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_RISE
+import android.os.VibrationEffect.Composition.PRIMITIVE_SLOW_RISE
+import android.os.VibrationEffect.Composition.PRIMITIVE_SPIN
+import android.os.VibrationEffect.Composition.PRIMITIVE_THUD
 import android.os.VibrationEffect.Composition.PRIMITIVE_TICK
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import dev.trueproof.core.model.HapticGuidanceController
+import dev.trueproof.core.model.HapticIntensity
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 class AndroidHapticGuidanceController(context: Context) : HapticGuidanceController {
     private val appContext = context.applicationContext
+    // Both lazy values are only accessed from synchronized playback.
+    private val vibrator by lazy(LazyThreadSafetyMode.NONE) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            appContext.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            appContext.getSystemService(Vibrator::class.java)
+        }
+    }
+    private val substitutions by lazy(LazyThreadSafetyMode.NONE) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            vibrator?.let(::detectSubstitutions).orEmpty()
+        } else {
+            emptyMap()
+        }
+    }
     private var enabled = true
-    private var lastLockMillis: Long? = null
-    private var lastDetentMillis: Long? = null
+    private var intensity = HapticIntensity.BALANCED
+    private val lastPlayed = mutableMapOf<Cooldown, Long>()
 
     @Synchronized
     override fun setEnabled(enabled: Boolean) {
@@ -29,117 +52,291 @@ class AndroidHapticGuidanceController(context: Context) : HapticGuidanceControll
     }
 
     @Synchronized
+    override fun setIntensity(intensity: HapticIntensity) {
+        this.intensity = intensity
+    }
+
     override fun onTargetAlignedLock() {
-        val now = SystemClock.elapsedRealtime()
-        if (lastLockMillis?.let { now - it < 1_200L } == true) return
-        if (play(Signature.LOCK)) lastLockMillis = now
+        play(Signature.LOCK)
     }
 
-    @Synchronized
-    override fun onCardinalDetent() {
-        val now = SystemClock.elapsedRealtime()
-        if (lastDetentMillis?.let { now - it < 180L } == true) return
-        if (play(Signature.DETENT)) lastDetentMillis = now
+    override fun onDialTick() {
+        play(Signature.DIAL_TICK)
     }
 
-    @Synchronized
+    override fun onCardinalDetent() = onCardinalDetent(isNorth = false)
+
+    override fun onCardinalDetent(isNorth: Boolean) {
+        play(if (isNorth) Signature.NORTH_DETENT else Signature.CARDINAL_DETENT)
+    }
+
+    override fun onTargetApproachPulse(distanceMeters: Double) {
+        if (!(distanceMeters > APPROACH_MIN_METERS && distanceMeters <= APPROACH_MAX_METERS)) return
+        val proximity = ((APPROACH_MAX_METERS - distanceMeters) / (APPROACH_MAX_METERS - APPROACH_MIN_METERS)).toFloat()
+        play(Signature.APPROACH_PULSE, proximity = proximity)
+    }
+
     override fun onMysteryReveal() {
         play(Signature.REVEAL)
     }
 
-    @Synchronized
+    override fun onMysteryHide() {
+        play(Signature.HIDE)
+    }
+
     override fun onTargetArrived() {
         play(Signature.ARRIVAL)
     }
 
-    @Synchronized
     override fun onCategorySelect() {
         play(Signature.CATEGORY)
     }
 
+    override fun onTargetStep() {
+        play(Signature.TARGET_STEP)
+    }
+
+    override fun onUnitToggle() {
+        play(Signature.UNIT_TOGGLE)
+    }
+
+    override fun onSwitchToggle(checked: Boolean) {
+        play(if (checked) Signature.SWITCH_ON else Signature.SWITCH_OFF)
+    }
+
+    override fun onSoftTap() {
+        play(Signature.SOFT_TAP)
+    }
+
+    override fun onPageSettle() {
+        play(Signature.PAGE_SETTLE)
+    }
+
+    override fun onPackDownloadComplete() {
+        play(Signature.PACK_COMPLETE)
+    }
+
+    override fun onCalibrationComplete() {
+        play(Signature.CALIBRATION_COMPLETE)
+    }
+
+    override fun onErrorFeedback() {
+        play(Signature.ERROR)
+    }
+
+    override fun onIntensityPreview(intensity: HapticIntensity) {
+        play(Signature.UNIT_TOGGLE, previewIntensity = intensity)
+    }
+
     // Vibration is optional for consumers of the library, so check the host's permission here.
+    @Synchronized
     @SuppressLint("MissingPermission")
-    private fun play(signature: Signature): Boolean {
-        if (!enabled ||
+    private fun play(
+        signature: Signature,
+        proximity: Float = 0f,
+        previewIntensity: HapticIntensity? = null,
+    ) {
+        val playbackIntensity = previewIntensity ?: intensity
+        if (playbackIntensity == HapticIntensity.OFF || (!enabled && previewIntensity == null) ||
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.VIBRATE) !=
             PackageManager.PERMISSION_GRANTED
-        ) return false
-        return try {
-            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                appContext.getSystemService(VibratorManager::class.java)?.defaultVibrator
-            } else {
-                appContext.getSystemService(Vibrator::class.java)
-            }
-            if (vibrator == null || !vibrator.hasVibrator()) return false
+        ) return
+
+        val cooldown = signature.cooldown
+        val now = if (cooldown == null) 0L else SystemClock.elapsedRealtime()
+        if (cooldown != null) {
+            val last = lastPlayed[cooldown]
+            if (last != null && now - last < cooldown.intervalMs(proximity)) return
+        }
+        try {
+            val motor = vibrator ?: return
+            if (!motor.hasVibrator()) return
 
             val composition = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                signature.composition(vibrator)
-            } else {
-                null
-            }
-            val effect = composition ?: signature.fallback()
+                try {
+                    signature.composition(substitutions, playbackIntensity.scale, proximity)
+                } catch (_: UnsupportedOperationException) {
+                    null
+                }
+            } else null
+            val effect = composition ?: signature.waveform(playbackIntensity.scale, proximity)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
+                motor.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(effect)
+                motor.vibrate(effect)
             }
-            true
+            if (cooldown != null) lastPlayed[cooldown] = now
         } catch (_: SecurityException) {
-            false
+            // Permission may be revoked after the check.
         } catch (_: UnsupportedOperationException) {
-            false
+            // Some vibrator services cannot play effects even when a motor is reported.
         }
     }
 
-    private class Pulse(val primitive: Int, val scale: Float, val delayMs: Int = 0)
+    @RequiresApi(Build.VERSION_CODES.S)
+    @SuppressLint("WrongConstant") // IDs come from the PRIMITIVE_* constants.
+    private fun detectSubstitutions(vibrator: Vibrator): Map<Primitive, Primitive?> {
+        val primitives = Primitive.entries
+        val supported = try {
+            val results = vibrator.arePrimitivesSupported(*primitives.map { it.id }.toIntArray())
+            primitives.filterIndexed { index, _ -> results[index] }.toSet()
+        } catch (_: UnsupportedOperationException) {
+            return emptyMap()
+        }
+        return primitives.associateWith { primitive ->
+            if (primitive in supported) primitive else primitive.fallbacks().firstOrNull { it in supported }
+        }
+    }
 
-    // The primitive IDs are compile-time constants and only reach the vibrator via composition().
     @SuppressLint("InlinedApi")
-    private enum class Signature(
-        val pulses: Array<Pulse>,
-        val timings: LongArray,
-        val amplitudes: IntArray,
-    ) {
-        LOCK(
-            arrayOf(Pulse(PRIMITIVE_TICK, 0.55f), Pulse(PRIMITIVE_CLICK, 1f, 35)),
-            longArrayOf(0, 20, 33, 25),
-            intArrayOf(0, 120, 0, 255),
-        ),
-        DETENT(arrayOf(Pulse(PRIMITIVE_TICK, 0.35f)), longArrayOf(20), intArrayOf(100)),
-        REVEAL(
-            arrayOf(Pulse(PRIMITIVE_LOW_TICK, 0.55f), Pulse(PRIMITIVE_LOW_TICK, 0.85f, 65)),
-            longArrayOf(0, 20, 65, 28),
-            intArrayOf(0, 120, 0, 200),
-        ),
-        ARRIVAL(
-            arrayOf(
-                Pulse(PRIMITIVE_CLICK, 0.65f),
-                Pulse(PRIMITIVE_TICK, 0.8f, 48),
-                Pulse(PRIMITIVE_CLICK, 1f, 55),
-            ),
-            longArrayOf(0, 22, 48, 20, 55, 34),
-            intArrayOf(0, 150, 0, 185, 0, 255),
-        ),
-        CATEGORY(arrayOf(Pulse(PRIMITIVE_CLICK, 0.5f)), longArrayOf(20), intArrayOf(140)),
+    private enum class Primitive(val id: Int, val durationMs: Long) {
+        CLICK(PRIMITIVE_CLICK, 25),
+        TICK(PRIMITIVE_TICK, 20),
+        LOW_TICK(PRIMITIVE_LOW_TICK, 20),
+        QUICK_RISE(PRIMITIVE_QUICK_RISE, 28),
+        QUICK_FALL(PRIMITIVE_QUICK_FALL, 24),
+        THUD(PRIMITIVE_THUD, 30),
+        SLOW_RISE(PRIMITIVE_SLOW_RISE, 35),
+        SPIN(PRIMITIVE_SPIN, 25),
         ;
 
-        @RequiresApi(Build.VERSION_CODES.R)
-        @SuppressLint("WrongConstant") // Every ID in the spread array comes from a PRIMITIVE_* constant above.
-        fun composition(vibrator: Vibrator): VibrationEffect? {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && pulses.any { it.primitive == PRIMITIVE_LOW_TICK }) {
-                return null
+        fun fallbacks(): List<Primitive> = when (this) {
+            CLICK -> listOf(TICK, LOW_TICK)
+            TICK -> listOf(LOW_TICK, CLICK)
+            LOW_TICK -> listOf(TICK, CLICK)
+            QUICK_RISE -> listOf(TICK, CLICK)
+            QUICK_FALL -> listOf(LOW_TICK, TICK)
+            THUD -> listOf(LOW_TICK, CLICK)
+            SLOW_RISE -> listOf(QUICK_RISE, TICK, CLICK)
+            SPIN -> listOf(LOW_TICK, TICK, CLICK)
+        }
+    }
+
+    private class Pulse(
+        val primitive: Primitive,
+        private val strength: Float,
+        val delayMs: Int = 0,
+        private val nearStrength: Float = strength,
+    ) {
+        fun scaledStrength(scale: Float, proximity: Float): Float =
+            (strength + (nearStrength - strength) * proximity) * scale
+    }
+
+    private enum class Cooldown(private val farMs: Long, private val nearMs: Long = farMs) {
+        DIAL(45),
+        CARDINAL(180),
+        LOCK(1_200),
+        APPROACH(farMs = 3_400, nearMs = 1_421), // 1,500 ms at 30 m.
+        TARGET_STEP(60),
+        SOFT_TAP(40),
+        PAGE_SETTLE(120),
+        ;
+
+        fun intervalMs(proximity: Float): Long = farMs - ((farMs - nearMs) * proximity).roundToLong()
+    }
+
+    private enum class Signature(
+        private vararg val pulses: Pulse,
+        val cooldown: Cooldown? = null,
+    ) {
+        DIAL_TICK(Pulse(Primitive.LOW_TICK, 0.24f), cooldown = Cooldown.DIAL),
+        CARDINAL_DETENT(Pulse(Primitive.TICK, 0.45f), cooldown = Cooldown.CARDINAL),
+        NORTH_DETENT(
+            Pulse(Primitive.LOW_TICK, 0.45f),
+            Pulse(Primitive.TICK, 0.68f, 24),
+            cooldown = Cooldown.CARDINAL,
+        ),
+        LOCK(
+            Pulse(Primitive.QUICK_RISE, 0.45f),
+            Pulse(Primitive.CLICK, 0.95f, 28),
+            Pulse(Primitive.THUD, 0.55f, 22),
+            cooldown = Cooldown.LOCK,
+        ),
+        APPROACH_PULSE(
+            Pulse(Primitive.LOW_TICK, 0.32f, nearStrength = 0.62f),
+            Pulse(Primitive.TICK, 0.28f, 75, nearStrength = 0.55f),
+            cooldown = Cooldown.APPROACH,
+        ),
+        REVEAL(
+            Pulse(Primitive.LOW_TICK, 0.45f),
+            Pulse(Primitive.QUICK_RISE, 0.68f, 36),
+            Pulse(Primitive.CLICK, 0.92f, 42),
+        ),
+        HIDE(
+            Pulse(Primitive.QUICK_FALL, 0.45f),
+            Pulse(Primitive.LOW_TICK, 0.30f, 24),
+        ),
+        ARRIVAL(
+            Pulse(Primitive.QUICK_RISE, 0.55f),
+            Pulse(Primitive.CLICK, 0.80f, 45),
+            Pulse(Primitive.TICK, 0.70f, 55),
+            Pulse(Primitive.CLICK, 1.0f, 60),
+            Pulse(Primitive.THUD, 0.75f, 35),
+        ),
+        CATEGORY(Pulse(Primitive.CLICK, 0.60f)),
+        TARGET_STEP(Pulse(Primitive.TICK, 0.48f), cooldown = Cooldown.TARGET_STEP),
+        UNIT_TOGGLE(
+            Pulse(Primitive.LOW_TICK, 0.45f),
+            Pulse(Primitive.TICK, 0.68f, 26),
+        ),
+        SWITCH_ON(
+            Pulse(Primitive.LOW_TICK, 0.38f),
+            Pulse(Primitive.CLICK, 0.62f, 20),
+        ),
+        SWITCH_OFF(
+            Pulse(Primitive.CLICK, 0.45f),
+            Pulse(Primitive.LOW_TICK, 0.28f, 20),
+        ),
+        SOFT_TAP(Pulse(Primitive.LOW_TICK, 0.32f), cooldown = Cooldown.SOFT_TAP),
+        PAGE_SETTLE(Pulse(Primitive.THUD, 0.35f), cooldown = Cooldown.PAGE_SETTLE),
+        PACK_COMPLETE(
+            Pulse(Primitive.QUICK_RISE, 0.52f),
+            Pulse(Primitive.CLICK, 0.88f, 42),
+        ),
+        CALIBRATION_COMPLETE(
+            Pulse(Primitive.LOW_TICK, 0.45f),
+            Pulse(Primitive.QUICK_RISE, 0.65f, 38),
+            Pulse(Primitive.CLICK, 0.90f, 45),
+        ),
+        ERROR(
+            Pulse(Primitive.THUD, 0.65f),
+            Pulse(Primitive.THUD, 0.65f, 70),
+        ),
+        ;
+
+        @RequiresApi(Build.VERSION_CODES.S)
+        @SuppressLint("WrongConstant") // Substitutions can only contain supported PRIMITIVE_* IDs.
+        fun composition(
+            substitutions: Map<Primitive, Primitive?>,
+            intensityScale: Float,
+            proximity: Float,
+        ): VibrationEffect? {
+            val composition = VibrationEffect.startComposition()
+            for (pulse in pulses) {
+                val primitive = substitutions[pulse.primitive] ?: return null
+                val scale = pulse.scaledStrength(intensityScale, proximity).coerceIn(0.15f, 1f)
+                composition.addPrimitive(primitive.id, scale, pulse.delayMs)
             }
-            if (!vibrator.areAllPrimitivesSupported(*pulses.map { it.primitive }.toIntArray())) return null
-            return VibrationEffect.startComposition().apply {
-                for (pulse in pulses) addPrimitive(pulse.primitive, pulse.scale, pulse.delayMs)
-            }.compose()
+            return composition.compose()
         }
 
-        fun fallback(): VibrationEffect = if (timings.size == 1) {
-            VibrationEffect.createOneShot(timings[0], amplitudes[0])
-        } else {
-            VibrationEffect.createWaveform(timings, amplitudes, -1)
+        fun waveform(intensityScale: Float, proximity: Float): VibrationEffect {
+            val timings = LongArray(pulses.size * 2 - 1)
+            val amplitudes = IntArray(timings.size)
+            for ((index, pulse) in pulses.withIndex()) {
+                val step = index * 2
+                if (index > 0) timings[step - 1] = pulse.delayMs.toLong()
+                timings[step] = pulse.primitive.durationMs
+                amplitudes[step] = (pulse.scaledStrength(intensityScale, proximity) * 255)
+                    .roundToInt().coerceIn(35, 255)
+            }
+            return VibrationEffect.createWaveform(timings, amplitudes, -1)
         }
+    }
+
+    private companion object {
+        const val APPROACH_MIN_METERS = 25.0
+        const val APPROACH_MAX_METERS = 150.0
     }
 }

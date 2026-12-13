@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.trueproof.core.model.DistanceUnit
+import dev.trueproof.core.model.HapticIntensity
 import dev.trueproof.core.model.PoiCategory
 import dev.trueproof.core.model.PreferencesRepository
 import dev.trueproof.core.model.ThemeMode
@@ -39,12 +40,26 @@ class DataStorePreferencesRepository(
 
     override suspend fun update(transform: (UserPreferences) -> UserPreferences) {
         dataStore.edit { prefs ->
-            prefs.write(transform(prefs.toUserPreferences()))
+            val current = prefs.toUserPreferences()
+            val updated = transform(current)
+            // Existing callers still toggle only the boolean. An intensity change takes precedence.
+            val intensity = if (updated.hapticIntensity == current.hapticIntensity &&
+                updated.hapticGuidanceEnabled != current.hapticGuidanceEnabled
+            ) {
+                legacyHapticIntensity(updated.hapticGuidanceEnabled)
+            } else {
+                updated.hapticIntensity
+            }
+            prefs.write(updated, intensity)
         }
     }
 
     private fun Preferences.toUserPreferences(): UserPreferences {
         val defaults = UserPreferences()
+        val intensity = enumValue(
+            this[Keys.hapticIntensity],
+            legacyHapticIntensity(this[Keys.hapticGuidanceEnabled] ?: defaults.hapticGuidanceEnabled),
+        )
         return UserPreferences(
             onboardingCompleted = this[Keys.onboardingCompleted] ?: defaults.onboardingCompleted,
             selectedCategory = PoiCategory.fromId(this[Keys.selectedCategory] ?: defaults.selectedCategory.id),
@@ -53,16 +68,20 @@ class DataStorePreferencesRepository(
             openNowOnly = this[Keys.openNowOnly] ?: defaults.openNowOnly,
             dynamicColorEnabled = this[Keys.dynamicColorEnabled] ?: defaults.dynamicColorEnabled,
             themeMode = enumValue(this[Keys.themeMode], defaults.themeMode),
-            hapticGuidanceEnabled = this[Keys.hapticGuidanceEnabled] ?: defaults.hapticGuidanceEnabled,
+            hapticGuidanceEnabled = intensity != HapticIntensity.OFF,
             trueNorthEnabled = this[Keys.trueNorthEnabled] ?: defaults.trueNorthEnabled,
             demoModeEnabled = this[Keys.demoModeEnabled] ?: defaults.demoModeEnabled,
             demoCityId = this[Keys.demoCityId] ?: defaults.demoCityId,
             offlineStorageBudgetMb = this[Keys.offlineStorageBudgetMb] ?: defaults.offlineStorageBudgetMb,
             autoPrefetchOnWifi = this[Keys.autoPrefetchOnWifi] ?: defaults.autoPrefetchOnWifi,
+            hapticIntensity = intensity,
         )
     }
 
-    private fun androidx.datastore.preferences.core.MutablePreferences.write(value: UserPreferences) {
+    private fun androidx.datastore.preferences.core.MutablePreferences.write(
+        value: UserPreferences,
+        intensity: HapticIntensity,
+    ) {
         this[Keys.onboardingCompleted] = value.onboardingCompleted
         this[Keys.selectedCategory] = value.selectedCategory.id
         this[Keys.distanceUnit] = value.distanceUnit.name
@@ -70,13 +89,17 @@ class DataStorePreferencesRepository(
         this[Keys.openNowOnly] = value.openNowOnly
         this[Keys.dynamicColorEnabled] = value.dynamicColorEnabled
         this[Keys.themeMode] = value.themeMode.name
-        this[Keys.hapticGuidanceEnabled] = value.hapticGuidanceEnabled
+        this[Keys.hapticGuidanceEnabled] = intensity != HapticIntensity.OFF
+        this[Keys.hapticIntensity] = intensity.name
         this[Keys.trueNorthEnabled] = value.trueNorthEnabled
         this[Keys.demoModeEnabled] = value.demoModeEnabled
         this[Keys.demoCityId] = value.demoCityId
         this[Keys.offlineStorageBudgetMb] = value.offlineStorageBudgetMb
         this[Keys.autoPrefetchOnWifi] = value.autoPrefetchOnWifi
     }
+
+    private fun legacyHapticIntensity(enabled: Boolean): HapticIntensity =
+        if (enabled) HapticIntensity.BALANCED else HapticIntensity.OFF
 
     private inline fun <reified T : Enum<T>> enumValue(raw: String?, default: T): T {
         if (raw.isNullOrBlank()) return default
@@ -92,6 +115,7 @@ class DataStorePreferencesRepository(
         val dynamicColorEnabled = booleanPreferencesKey("dynamic_color_enabled")
         val themeMode = stringPreferencesKey("theme_mode")
         val hapticGuidanceEnabled = booleanPreferencesKey("haptic_guidance_enabled")
+        val hapticIntensity = stringPreferencesKey("haptic_intensity")
         val trueNorthEnabled = booleanPreferencesKey("true_north_enabled")
         val demoModeEnabled = booleanPreferencesKey("demo_mode_enabled")
         val demoCityId = stringPreferencesKey("demo_city_id")
