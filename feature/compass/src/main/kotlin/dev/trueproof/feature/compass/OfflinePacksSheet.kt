@@ -52,9 +52,14 @@ internal fun OfflinePacksSheet(
     onDelete: (String) -> Unit,
     onClear: () -> Unit,
     onRefresh: () -> Unit,
+    onSoftTap: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var confirmClear by rememberSaveable { mutableStateOf(false) }
+    val cancelClear = {
+        onSoftTap()
+        confirmClear = false
+    }
     val busy = downloading || refreshing || progress is SyncProgress.Downloading
     val context = LocalContext.current
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -115,7 +120,7 @@ internal fun OfflinePacksSheet(
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(onClick = onRefresh, enabled = located && !busy) { Text("Refresh nearby") }
-                    TextButton(onClick = { confirmClear = true }, enabled = !busy) {
+                    TextButton(onClick = { onSoftTap(); confirmClear = true }, enabled = !busy) {
                         Text("Clear cache", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -124,13 +129,13 @@ internal fun OfflinePacksSheet(
     }
     if (confirmClear) {
         AlertDialog(
-            onDismissRequest = { confirmClear = false },
+            onDismissRequest = cancelClear,
             title = { Text("Clear offline data?") },
             text = { Text("This removes cached spots and saved areas. You'll need a connection to download them again.") },
             confirmButton = {
                 TextButton(onClick = { confirmClear = false; onClear() }) { Text("Clear cache") }
             },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = cancelClear) { Text("Cancel") } },
         )
     }
 }

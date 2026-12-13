@@ -12,6 +12,7 @@ import dev.trueproof.core.model.DistanceUnit
 import dev.trueproof.core.model.GeoMath
 import dev.trueproof.core.model.GeoPoint
 import dev.trueproof.core.model.HapticGuidanceController
+import dev.trueproof.core.model.HapticIntensity
 import dev.trueproof.core.model.LocationEngine
 import dev.trueproof.core.model.LocationReading
 import dev.trueproof.core.model.OfflinePackManager
@@ -20,6 +21,7 @@ import dev.trueproof.core.model.PoiQueryResult
 import dev.trueproof.core.model.PoiRepository
 import dev.trueproof.core.model.PreferencesRepository
 import dev.trueproof.core.model.SensorAccuracy
+import dev.trueproof.core.model.SyncProgress
 import dev.trueproof.core.model.ThemeMode
 import dev.trueproof.core.model.UserPreferences
 import kotlinx.coroutines.CancellationException
@@ -29,12 +31,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -55,6 +61,7 @@ class CompassViewModel(
         CompassUiState(
             demoCities = poiRepository.availableDemoCities(),
             hasLocationPermission = locationEngine.hasLocationPermission(),
+            syncProgress = offlinePackManager.syncProgress.value,
         ),
     )
     val uiState: StateFlow<CompassUiState> = mutableState.asStateFlow()
@@ -64,6 +71,7 @@ class CompassViewModel(
 
     private var configured = false
     private var active = false
+    private var calibrationOpen = false
     private var sensors: Job? = null
     private var query: Job? = null
     private var lastRefresh: GeoPoint? = null
@@ -78,7 +86,17 @@ class CompassViewModel(
             offlinePackManager.storageStats.collect { state = state.copy(storageStats = it) }
         }
         viewModelScope.launch {
-            offlinePackManager.syncProgress.collect { state = state.copy(syncProgress = it) }
+            offlinePackManager.syncProgress.collect { progress ->
+                val previous = state.syncProgress
+                state = state.copy(syncProgress = progress)
+                if (progress is SyncProgress.Completed && !progress.fromCache &&
+                    (previous !is SyncProgress.Completed || previous.fromCache)
+                ) {
+                    hapticController.onPackDownloadComplete()
+                } else if (progress is SyncProgress.Failed && previous !is SyncProgress.Failed) {
+                    hapticController.onErrorFeedback()
+                }
+            }
         }
     }
 
@@ -88,9 +106,8 @@ class CompassViewModel(
         val modeChanged = first || old.demoModeEnabled != prefs.demoModeEnabled
         val cityChanged = prefs.demoModeEnabled && old.demoCityId != prefs.demoCityId
         val categoryChanged = old.selectedCategory != prefs.selectedCategory
-        if (first || old.hapticGuidanceEnabled != prefs.hapticGuidanceEnabled) {
-            hapticController.setEnabled(prefs.hapticGuidanceEnabled)
-        }
+        hapticController.setEnabled(prefs.hapticGuidanceEnabled)
+        hapticController.setIntensity(prefs.hapticIntensity)
         if (first || old.trueNorthEnabled != prefs.trueNorthEnabled) {
             compassEngine.setTrueNorthEnabled(prefs.trueNorthEnabled)
         }
@@ -153,6 +170,7 @@ class CompassViewModel(
         if (!active || !configured) return
         sensors = viewModelScope.launch {
             launch { compassEngine.readings.collect(::onReading) }
+            launch { observeApproach() }
             val city = state.demoCity
             val previous = state.location?.point
             if (city != null) {
@@ -167,6 +185,23 @@ class CompassViewModel(
             // A changed fix already started its query in onLocation.
             if (previous != null && previous == state.location?.point) observeNearby()
             if (state.hasLocationPermission || city != null) locationEngine.locations.collect(::onLocation)
+        }
+    }
+
+    // Only poll while facing a nearby spot. The controller sets the cadence, even with a steady heading.
+    private suspend fun observeApproach() {
+        uiState.map { current ->
+            current.target?.distanceMeters?.takeIf { distance ->
+                current.preferences.hapticGuidanceEnabled && current.compassReading != null &&
+                    !current.hasArrived && distance > 25.0 && distance <= 150.0 &&
+                    abs(current.relativeBearingDegrees) <= 20f
+            }
+        }.distinctUntilChanged().collectLatest { distance ->
+            if (distance == null) return@collectLatest
+            while (active) {
+                hapticController.onTargetApproachPulse(distance)
+                delay(250)
+            }
         }
     }
 
@@ -218,11 +253,27 @@ class CompassViewModel(
     private fun onReading(reading: CompassReading) {
         if (!reading.headingDegrees.isFinite()) return
         val next = state.copy(compassReading = reading)
-        if (state.compassReading != null && crossedCardinal(state.headingDegrees, next.headingDegrees)) {
-            hapticController.onCardinalDetent()
+        if (state.compassReading != null) {
+            val from = state.headingDegrees
+            val end = from + GeoMath.shortestAngularDeltaDegrees(from, next.headingDegrees)
+            when {
+                crossedStep(from, end, 90f) -> hapticController.onCardinalDetent(isNorth = crossedStep(from, end, 360f))
+                crossedStep(from, end, 15f) -> hapticController.onDialTick()
+            }
+        }
+        if (calibrationOpen && !next.canSimulateHeading &&
+            state.compassReading?.accuracy != SensorAccuracy.HIGH && reading.accuracy == SensorAccuracy.HIGH
+        ) {
+            hapticController.onCalibrationComplete()
         }
         guide(next)
     }
+
+    fun onCalibrationSheetOpenChanged(open: Boolean) {
+        calibrationOpen = open
+    }
+
+    fun onSoftTap() = hapticController.onSoftTap()
 
     private fun guide(next: CompassUiState) {
         val changed = state.target?.poi?.id != next.target?.poi?.id
@@ -247,18 +298,22 @@ class CompassViewModel(
 
     private fun step(delta: Int) {
         val count = state.nearby.size
-        if (count > 1) guide(state.copy(targetIndex = (state.targetIndex + delta).mod(count)))
+        if (count <= 1) return
+        hapticController.onTargetStep()
+        guide(state.copy(targetIndex = (state.targetIndex + delta).mod(count)))
     }
 
     fun selectTarget(poiId: Long) {
         val index = state.nearby.indexOfFirst { it.poi.id == poiId }
-        if (index >= 0) guide(state.copy(targetIndex = index))
+        if (index < 0) return
+        hapticController.onCategorySelect()
+        guide(state.copy(targetIndex = index))
     }
 
     fun toggleReveal() {
         if (state.target == null) return
         state = state.copy(isTargetRevealed = !state.isTargetRevealed)
-        if (state.isTargetRevealed) hapticController.onMysteryReveal()
+        if (state.isTargetRevealed) hapticController.onMysteryReveal() else hapticController.onMysteryHide()
     }
 
     /** Absolute simulated heading, in degrees clockwise from north. */
@@ -275,26 +330,58 @@ class CompassViewModel(
         update { it.copy(selectedCategory = category) }
     }
 
-    fun toggleDistanceUnit() = update {
-        it.copy(distanceUnit = if (it.distanceUnit == DistanceUnit.IMPERIAL) DistanceUnit.METRIC else DistanceUnit.IMPERIAL)
+    fun toggleDistanceUnit() {
+        hapticController.onUnitToggle()
+        update {
+            it.copy(distanceUnit = if (it.distanceUnit == DistanceUnit.IMPERIAL) DistanceUnit.METRIC else DistanceUnit.IMPERIAL)
+        }
     }
 
-    fun toggleOpenNowOnly() = update { it.copy(openNowOnly = !it.openNowOnly) }
-    fun setThemeMode(mode: ThemeMode) = update { it.copy(themeMode = mode) }
-    fun setDynamicColorEnabled(enabled: Boolean) = update { it.copy(dynamicColorEnabled = enabled) }
-    fun setMysteryModeDefault(enabled: Boolean) = update { it.copy(mysteryModeDefault = enabled) }
-    fun setTrueNorthEnabled(enabled: Boolean) = update { it.copy(trueNorthEnabled = enabled) }
-    fun setHapticGuidanceEnabled(enabled: Boolean) = update { it.copy(hapticGuidanceEnabled = enabled) }
-    fun setDemoModeEnabled(enabled: Boolean) = update { it.copy(demoModeEnabled = enabled) }
-    fun setDemoCity(id: String) = update { it.copy(demoCityId = id) }
-    fun setAutoPrefetchOnWifi(enabled: Boolean) = update { it.copy(autoPrefetchOnWifi = enabled) }
+    fun setHapticIntensity(intensity: HapticIntensity) {
+        if (intensity != HapticIntensity.OFF) hapticController.onIntensityPreview(intensity)
+        update { it.copy(hapticIntensity = intensity, hapticGuidanceEnabled = intensity != HapticIntensity.OFF) }
+    }
+
+    fun setHapticGuidanceEnabled(enabled: Boolean) = update {
+        val intensity = when {
+            !enabled -> HapticIntensity.OFF
+            it.hapticGuidanceEnabled && it.hapticIntensity != HapticIntensity.OFF -> it.hapticIntensity
+            else -> HapticIntensity.BALANCED
+        }
+        it.copy(hapticGuidanceEnabled = enabled, hapticIntensity = intensity)
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        onSoftTap()
+        update { it.copy(themeMode = mode) }
+    }
+
+    fun setDemoCity(id: String) {
+        onSoftTap()
+        update { it.copy(demoCityId = id) }
+    }
+
+    fun toggleOpenNowOnly() = setOpenNowOnly(!state.preferences.openNowOnly)
+    fun setOpenNowOnly(enabled: Boolean) = switch(enabled) { it.copy(openNowOnly = enabled) }
+    fun setDynamicColorEnabled(enabled: Boolean) = switch(enabled) { it.copy(dynamicColorEnabled = enabled) }
+    fun setMysteryModeDefault(enabled: Boolean) = switch(enabled) { it.copy(mysteryModeDefault = enabled) }
+    fun setTrueNorthEnabled(enabled: Boolean) = switch(enabled) { it.copy(trueNorthEnabled = enabled) }
+    fun setDemoModeEnabled(enabled: Boolean) = switch(enabled) { it.copy(demoModeEnabled = enabled) }
+    fun setAutoPrefetchOnWifi(enabled: Boolean) = switch(enabled) { it.copy(autoPrefetchOnWifi = enabled) }
+
+    private fun switch(enabled: Boolean, transform: (UserPreferences) -> UserPreferences) {
+        hapticController.onSwitchToggle(enabled)
+        update(transform)
+    }
 
     private fun update(transform: (UserPreferences) -> UserPreferences) {
         runAction("Couldn't save that setting.") { preferencesRepository.update(transform) }
     }
 
     fun refreshNearby() {
-        state.location?.let { refresh(it.point, force = true) }
+        val point = state.location?.point ?: return
+        onSoftTap()
+        refresh(point, force = true)
     }
 
     private fun refresh(point: GeoPoint, force: Boolean) {
@@ -318,6 +405,7 @@ class CompassViewModel(
     fun downloadPack(radiusKm: Int) {
         val point = state.location?.point ?: return
         if (radiusKm !in listOf(5, 15, 30) || state.isDownloading) return
+        onSoftTap()
         val name = state.demoCity?.name ?: "%.3f, %.3f".format(java.util.Locale.US, point.latitude, point.longitude)
         runAction("Couldn't save this area. Check your connection and try again.") {
             state = state.copy(isDownloading = true, errorMessage = null)
@@ -330,10 +418,12 @@ class CompassViewModel(
     }
 
     fun deletePack(packId: String) {
+        onSoftTap()
         runAction("Couldn't delete that pack.") { offlinePackManager.deletePack(packId) }
     }
 
     fun clearCache() {
+        onSoftTap()
         runAction("Couldn't clear the cache.") { offlinePackManager.clearAllCachedData() }
     }
 
@@ -367,8 +457,6 @@ class CompassViewModel(
     }
 }
 
-// Count landing on a cardinal, not leaving it. Unwrap first so 359 -> 0 also counts.
-private fun crossedCardinal(from: Float, to: Float): Boolean {
-    val end = from + GeoMath.shortestAngularDeltaDegrees(from, to)
-    return if (end > from) floor(from / 90f) != floor(end / 90f) else ceil(from / 90f) != ceil(end / 90f)
-}
+// Count landing on a mark, not leaving it, in either direction along the unwrapped arc.
+private fun crossedStep(from: Float, end: Float, step: Float): Boolean =
+    if (end > from) floor(from / step) != floor(end / step) else ceil(from / step) != ceil(end / step)
