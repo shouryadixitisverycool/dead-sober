@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import dev.trueproof.core.designsystem.components.ExpressivePillButton
 import dev.trueproof.core.designsystem.components.PillEmphasis
 import dev.trueproof.core.designsystem.theme.CompassBadgeShape
+import dev.trueproof.core.designsystem.theme.LocalTrueProofHaptics
 import dev.trueproof.core.designsystem.theme.TrueProofMotion
 import dev.trueproof.core.designsystem.theme.TrueProofTheme
 import dev.trueproof.core.designsystem.theme.eyebrow
@@ -187,6 +188,7 @@ private fun DemoCard(
     onLaunch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalTrueProofHaptics.current
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -216,7 +218,10 @@ private fun DemoCard(
                     val isSelected = city.id == selected.id
                     FilterChip(
                         selected = isSelected,
-                        onClick = { onSelect(city.id) },
+                        onClick = {
+                            haptics.onSoftTap()
+                            onSelect(city.id)
+                        },
                         label = { Text(city.name, maxLines = 1) },
                         leadingIcon = {
                             Icon(
@@ -248,7 +253,12 @@ private fun DemoCard(
             Row(Modifier.padding(horizontal = 20.dp)) {
                 ExpressivePillButton(
                     text = "Launch demo compass",
-                    onClick = onLaunch,
+                    // Same latch as locking onto the hero dial's target, in place of the pill's soft tap.
+                    onClick = {
+                        haptics.onTargetAlignedLock()
+                        onLaunch()
+                    },
+                    enableHaptics = false,
                     emphasis = PillEmphasis.Tonal,
                     leadingIcon = Icons.Rounded.RocketLaunch,
                     height = 48.dp,

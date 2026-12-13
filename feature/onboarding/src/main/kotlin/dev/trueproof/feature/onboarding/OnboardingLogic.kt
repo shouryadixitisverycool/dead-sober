@@ -6,6 +6,7 @@ import dev.trueproof.core.model.DistanceUnit
 import dev.trueproof.core.model.GeoMath
 import java.util.Locale
 import kotlin.math.atan2
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** The four onboarding steps, in order. */
@@ -90,9 +91,93 @@ internal fun nextNeedleAngle(currentUnbounded: Float, touchDegrees: Float): Floa
     return currentUnbounded + GeoMath.shortestAngularDeltaDegrees(current, touchDegrees)
 }
 
-internal fun isAligned(needleDegrees: Float, targetDegrees: Float, toleranceDegrees: Float = 8f): Boolean {
+internal fun isAligned(needleDegrees: Float, targetDegrees: Float, toleranceDegrees: Float = LockEnterDegrees): Boolean {
     val delta = GeoMath.shortestAngularDeltaDegrees(GeoMath.normalizeAngle360(needleDegrees), targetDegrees)
     return kotlin.math.abs(delta) <= toleranceDegrees
+}
+
+/** Spacing between dial detents, in degrees. Every sixth detent is a cardinal. */
+internal const val DialDetentDegrees = 15f
+
+/**
+ * What the hero dial plays for one needle frame. [Tick], [Cardinal], and [North] are ordered
+ * weakest to strongest, so when a frame crosses several detents the strongest one wins.
+ */
+internal enum class DialHaptic { None, Tick, Cardinal, North, Lock }
+
+/**
+ * The strongest detent the needle crossed moving from [previous] to [current], or [DialHaptic.None].
+ * Both are unbounded angles, so a needle that wound past 360 still counts each crossing once.
+ * Detents sit on every multiple of 15 degrees and the one at `k * 15` lies between steps `k - 1`
+ * and `k`, which keeps clockwise and counterclockwise crossings symmetric.
+ *
+ * A fast flick can cross several detents in one frame. Only the strongest plays: North beats
+ * E/S/W, which beat a plain tick. So a cardinal never gets a tick stacked on top of it.
+ */
+internal fun dialDetentBetween(previous: Float, current: Float): DialHaptic {
+    val from = floor(previous / DialDetentDegrees).toInt()
+    val to = floor(current / DialDetentDegrees).toInt()
+    if (from == to) return DialHaptic.None
+    var strongest = DialHaptic.None
+    for (boundary in minOf(from, to) + 1..maxOf(from, to)) {
+        val detent = detentAt(boundary)
+        if (detent > strongest) strongest = detent
+        if (strongest == DialHaptic.North) break
+    }
+    return strongest
+}
+
+private const val DetentsPerTurn = 24 // 360 / DialDetentDegrees
+private const val DetentsPerCardinal = DetentsPerTurn / 4
+
+private fun detentAt(boundary: Int): DialHaptic {
+    val step = Math.floorMod(boundary, DetentsPerTurn)
+    return when {
+        step == 0 -> DialHaptic.North
+        step % DetentsPerCardinal == 0 -> DialHaptic.Cardinal
+        else -> DialHaptic.Tick
+    }
+}
+
+/** Lock-on opens within this many degrees of the target. */
+internal const val LockEnterDegrees = 8f
+
+/** Once locked, the needle has to drift this far off before the lock lets go. */
+internal const val LockExitDegrees = 12f
+
+/**
+ * Lock-on latch with hysteresis. It closes inside [enterDegrees] and only opens again past
+ * [exitDegrees], so a needle wobbling at the edge of the cone doesn't buzz on every frame.
+ */
+internal fun nextLockState(
+    locked: Boolean,
+    needleDegrees: Float,
+    targetDegrees: Float,
+    enterDegrees: Float = LockEnterDegrees,
+    exitDegrees: Float = LockExitDegrees,
+): Boolean = isAligned(needleDegrees, targetDegrees, if (locked) exitDegrees else enterDegrees)
+
+/** Lock state after one needle frame, and the haptic that frame should play. */
+internal data class DialFrame(val locked: Boolean, val haptic: DialHaptic)
+
+/**
+ * Runs one needle frame through the lock latch and the detents. Entering the lock plays
+ * [DialHaptic.Lock] and nothing else. While locked the dial stays quiet, so the lock reads as one
+ * clean latch and not a lock followed by stray ticks inside the cone.
+ */
+internal fun nextDialFrame(
+    previousNeedle: Float,
+    needle: Float,
+    wasLocked: Boolean,
+    targetDegrees: Float,
+): DialFrame {
+    val locked = nextLockState(wasLocked, needle, targetDegrees)
+    val haptic = when {
+        locked && !wasLocked -> DialHaptic.Lock
+        locked -> DialHaptic.None
+        else -> dialDetentBetween(previousNeedle, needle)
+    }
+    return DialFrame(locked, haptic)
 }
 
 private val Winds = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
@@ -35,6 +36,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.trueproof.core.designsystem.theme.LocalTrueProofHaptics
 import dev.trueproof.core.designsystem.theme.TrueProofMotion
 import dev.trueproof.core.designsystem.theme.TrueProofTheme
 import dev.trueproof.core.model.ThemeMode
@@ -86,31 +88,43 @@ fun TrueProofApp(
         appViewModel.cancelReplay()
     }
 
-    TrueProofTheme(themeMode = themeMode, dynamicColor = preferences?.dynamicColorEnabled ?: false) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            AnimatedContent(
-                targetState = destination,
-                transitionSpec = { destinationTransition() },
-                label = "destination",
-            ) { target ->
-                // resolveDestination only leaves Loading once prefs exist. The null check is for the compiler.
-                val prefs = preferences
-                when {
-                    target == AppDestination.Loading || prefs == null -> Box(Modifier.fillMaxSize())
-                    target == AppDestination.Onboarding -> OnboardingDestination(
-                        appViewModel = appViewModel,
-                        preferences = prefs,
-                        container = container,
-                        permission = permission,
-                        onRequestLocationPermission = { permissionLauncher.launch(LocationPermissions) },
-                        onOpenAppSettings = openAppSettings,
-                    )
-                    else -> CompassDestination(
-                        container = container,
-                        hasLocationPermission = permission.granted,
-                        onReplayOnboarding = appViewModel::startReplay,
-                        onRequestLocationPermission = requestLocation,
-                    )
+    // One haptic engine for the whole app. Synced here, at the root, so onboarding (first run and
+    // replay) respects the user's haptic settings as well as the compass does.
+    val haptics = container.sensorsGraph.hapticController
+    val hapticsEnabled = preferences?.hapticGuidanceEnabled
+    val hapticIntensity = preferences?.hapticIntensity
+    LaunchedEffect(haptics, hapticsEnabled, hapticIntensity) {
+        if (hapticsEnabled != null) haptics.setEnabled(hapticsEnabled)
+        if (hapticIntensity != null) haptics.setIntensity(hapticIntensity)
+    }
+
+    CompositionLocalProvider(LocalTrueProofHaptics provides haptics) {
+        TrueProofTheme(themeMode = themeMode, dynamicColor = preferences?.dynamicColorEnabled ?: false) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                AnimatedContent(
+                    targetState = destination,
+                    transitionSpec = { destinationTransition() },
+                    label = "destination",
+                ) { target ->
+                    // resolveDestination only leaves Loading once prefs exist. The null check is for the compiler.
+                    val prefs = preferences
+                    when {
+                        target == AppDestination.Loading || prefs == null -> Box(Modifier.fillMaxSize())
+                        target == AppDestination.Onboarding -> OnboardingDestination(
+                            appViewModel = appViewModel,
+                            preferences = prefs,
+                            container = container,
+                            permission = permission,
+                            onRequestLocationPermission = { permissionLauncher.launch(LocationPermissions) },
+                            onOpenAppSettings = openAppSettings,
+                        )
+                        else -> CompassDestination(
+                            container = container,
+                            hasLocationPermission = permission.granted,
+                            onReplayOnboarding = appViewModel::startReplay,
+                            onRequestLocationPermission = requestLocation,
+                        )
+                    }
                 }
             }
         }

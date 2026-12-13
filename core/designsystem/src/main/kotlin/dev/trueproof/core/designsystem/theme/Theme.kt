@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import dev.trueproof.core.model.HapticGuidanceController
 import dev.trueproof.core.model.ThemeMode
 
 /**
@@ -59,10 +60,16 @@ fun TrueProofTheme(
     }
 }
 
-/** Shorthand for the semantic compass tokens of the current theme. */
+/** Shorthand for the semantic compass tokens and haptic engine of the current theme. */
 object TrueProofTheme {
     val colors: TrueProofColors
         @Composable
         @ReadOnlyComposable
         get() = LocalTrueProofColors.current
+
+    /** Same as [LocalTrueProofHaptics]`.current`. */
+    val haptics: HapticGuidanceController
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalTrueProofHaptics.current
 }

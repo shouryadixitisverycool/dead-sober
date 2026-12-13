@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.trueproof.core.designsystem.components.visual
+import dev.trueproof.core.designsystem.theme.LocalTrueProofHaptics
 import dev.trueproof.core.designsystem.theme.TrueProofMotion
 import dev.trueproof.core.designsystem.theme.TrueProofPolygons
 import dev.trueproof.core.designsystem.theme.addTo
@@ -94,6 +95,7 @@ private fun CategoryGrid(
     onSelect: (PoiCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalTrueProofHaptics.current
     val rows = remember { PoiCategory.entries.chunked(2) }
     Column(
         modifier = modifier
@@ -107,7 +109,10 @@ private fun CategoryGrid(
                     CategoryCard(
                         category = category,
                         selected = category == selected,
-                        onClick = { onSelect(category) },
+                        onClick = {
+                            haptics.onCategorySelect()
+                            onSelect(category)
+                        },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -271,6 +276,7 @@ private fun UnitToggle(
     onSelect: (DistanceUnit) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalTrueProofHaptics.current
     val example = DistanceFormatter.format(SampleSpotMeters, unit)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -291,7 +297,11 @@ private fun UnitToggle(
             options.forEachIndexed { index, option ->
                 SegmentedButton(
                     selected = option == unit,
-                    onClick = { onSelect(option) },
+                    onClick = {
+                        // Tapping the segment that's already on changes nothing, so it stays silent.
+                        if (option != unit) haptics.onUnitToggle()
+                        onSelect(option)
+                    },
                     shape = SegmentedButtonDefaults.itemShape(index, options.size),
                 ) {
                     Text(option.toggleLabel(), style = MaterialTheme.typography.labelLarge)
