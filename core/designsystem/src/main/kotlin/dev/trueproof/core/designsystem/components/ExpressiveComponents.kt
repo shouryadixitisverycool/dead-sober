@@ -1,0 +1,588 @@
+package dev.trueproof.core.designsystem.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.trueproof.core.designsystem.theme.TrueProofMotion
+import dev.trueproof.core.designsystem.theme.TrueProofTheme
+import dev.trueproof.core.designsystem.theme.eyebrow
+import dev.trueproof.core.designsystem.theme.readoutMedium
+import dev.trueproof.core.designsystem.theme.tabular
+import dev.trueproof.core.model.OpeningStatus
+import kotlin.math.abs
+
+// region Tonal metric card
+
+/**
+ * One cell of the telemetry row (`HEADING`, `BEARING`, `UNIT`). [value] is drawn with tabular
+ * figures so a live number never shifts sideways as it ticks.
+ */
+@Composable
+fun TonalMetricCard(
+    label: String,
+    value: String,
+    onClick: (() -> Unit)? = null,
+    highlighted: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val container by animateColorAsState(
+        targetValue = if (highlighted) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        animationSpec = TrueProofMotion.ExpressiveEffects(),
+        label = "metricContainer",
+    )
+    val content by animateColorAsState(
+        targetValue = if (highlighted) scheme.onPrimaryContainer else scheme.onSurface,
+        animationSpec = TrueProofMotion.ExpressiveEffects(),
+        label = "metricContent",
+    )
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = TrueProofMotion.ExpressiveFastSpatial(),
+        label = "metricScale",
+    )
+
+    val shape = MaterialTheme.shapes.large
+    val body = @Composable {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val labelStyle = MaterialTheme.typography.eyebrow
+            BasicText(
+                text = label.uppercase(),
+                style = labelStyle,
+                color = { content.copy(alpha = 0.72f) },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 9.sp,
+                    maxFontSize = labelStyle.fontSize,
+                    stepSize = 0.5.sp,
+                ),
+            )
+            // Shrinks to fit instead of clipping when three cards share a narrow phone.
+            val valueStyle = MaterialTheme.typography.readoutMedium
+            BasicText(
+                text = value,
+                style = valueStyle,
+                color = { content },
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 13.sp,
+                    maxFontSize = valueStyle.fontSize,
+                    stepSize = 1.sp,
+                ),
+            )
+        }
+    }
+    val cardModifier = modifier.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = cardModifier,
+            shape = shape,
+            color = container,
+            contentColor = content,
+            interactionSource = interaction,
+            content = body,
+        )
+    } else {
+        Surface(
+            modifier = cardModifier.semantics(mergeDescendants = true) {},
+            shape = shape,
+            color = container,
+            contentColor = content,
+            content = body,
+        )
+    }
+}
+
+// endregion
+
+// region Pill button
+
+enum class PillEmphasis { Filled, Tonal }
+
+/**
+ * High-emphasis pill button. Pressing squeezes it slightly and squares off the corners, the
+ * Material 3 Expressive press feedback. Both run in the graphics layer, so a press never
+ * recomposes the button.
+ */
+@Composable
+fun ExpressivePillButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    emphasis: PillEmphasis = PillEmphasis.Filled,
+    enabled: Boolean = true,
+    height: Dp = 56.dp,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 28.dp),
+    content: @Composable RowScope.() -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val targetContainer = when {
+        !enabled -> scheme.onSurface.copy(alpha = 0.12f)
+        emphasis == PillEmphasis.Filled -> scheme.primary
+        else -> scheme.secondaryContainer
+    }
+    val targetContent = when {
+        !enabled -> scheme.onSurface.copy(alpha = 0.38f)
+        emphasis == PillEmphasis.Filled -> scheme.onPrimary
+        else -> scheme.onSecondaryContainer
+    }
+    val container by animateColorAsState(targetContainer, TrueProofMotion.ExpressiveEffects(), label = "pillContainer")
+    val contentColor by animateColorAsState(targetContent, TrueProofMotion.ExpressiveEffects(), label = "pillContent")
+
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val press by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = TrueProofMotion.ExpressiveFastSpatial(),
+        label = "pillPress",
+    )
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = height)
+            .graphicsLayer {
+                val s = 1f - 0.04f * press
+                scaleX = s
+                scaleY = s
+                // Full pill at rest, a softer rounded rect while held down.
+                val radius = size.height / 2f * (1f - 0.42f * press)
+                shape = RoundedCornerShape(radius)
+                clip = true
+            }
+            .background(container)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = contentColor),
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                content = {
+                    ProvideTextStyle(MaterialTheme.typography.titleMedium) {
+                        content()
+                    }
+                },
+            )
+        }
+    }
+}
+
+/** Text-and-icon convenience overload of [ExpressivePillButton]. */
+@Composable
+fun ExpressivePillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    emphasis: PillEmphasis = PillEmphasis.Filled,
+    enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
+    height: Dp = 56.dp,
+) {
+    ExpressivePillButton(
+        onClick = onClick,
+        modifier = modifier,
+        emphasis = emphasis,
+        enabled = enabled,
+        height = height,
+    ) {
+        if (leadingIcon != null) Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(20.dp))
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (trailingIcon != null) Icon(trailingIcon, contentDescription = null, modifier = Modifier.size(20.dp))
+    }
+}
+
+// endregion
+
+// region Opening status
+
+private data class StatusStyle(val label: String, val color: Color)
+
+@Composable
+private fun OpeningStatus.style(): StatusStyle {
+    val colors = TrueProofTheme.colors
+    return when (this) {
+        OpeningStatus.OPEN -> StatusStyle("Open", colors.openBadge)
+        OpeningStatus.CLOSING_SOON -> StatusStyle("Closing soon", colors.closingSoonBadge)
+        OpeningStatus.CLOSED -> StatusStyle("Closed", colors.closedBadge)
+        OpeningStatus.UNKNOWN -> StatusStyle("Hours unknown", colors.offlineBadge)
+    }
+}
+
+/** Small status badge with a colored dot: `Open`, `Closing soon`, `Closed`, or `Hours unknown`. */
+@Composable
+fun OpeningStatusPill(
+    status: OpeningStatus,
+    modifier: Modifier = Modifier,
+) {
+    val style = status.style()
+    val tint by animateColorAsState(style.color, TrueProofMotion.ExpressiveEffects(), label = "statusTint")
+    Row(
+        modifier = modifier
+            .background(tint.copy(alpha = 0.16f), CircleShape)
+            .padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .background(tint, CircleShape),
+        )
+        Text(
+            text = style.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = tint,
+            maxLines = 1,
+        )
+    }
+}
+
+// endregion
+
+// region Redacted reveal bar
+
+/**
+ * The signature `TAP TO REVEAL` bar. Hidden, it shows censor blocks with a slow sheen running
+ * across them. Tapped, the blocks collapse and the venue card springs open in their place.
+ * Tapping again hides it.
+ */
+@Composable
+fun RedactedRevealBar(
+    revealed: Boolean,
+    revealedTitle: String,
+    revealedSubtitle: String?,
+    openingStatus: OpeningStatus,
+    onToggleReveal: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val container by animateColorAsState(
+        targetValue = if (revealed) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh,
+        animationSpec = TrueProofMotion.ExpressiveEffects(),
+        label = "revealContainer",
+    )
+    Surface(
+        onClick = onToggleReveal,
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                stateDescription = if (revealed) "Revealed" else "Hidden"
+                if (!revealed) contentDescription = "Hidden venue. Tap to reveal."
+            },
+        shape = MaterialTheme.shapes.extraLarge,
+        color = container,
+    ) {
+        AnimatedContent(
+            targetState = revealed,
+            transitionSpec = {
+                val enter: EnterTransition = fadeIn(TrueProofMotion.ExpressiveEffects()) +
+                    scaleIn(TrueProofMotion.ExpressiveSpatial(), initialScale = 0.94f) +
+                    slideInVertically(TrueProofMotion.ExpressiveSpatial()) { it / 6 }
+                val exit: ExitTransition = fadeOut(TrueProofMotion.ExpressiveFastEffects()) +
+                    scaleOut(TrueProofMotion.ExpressiveFastSpatial(), targetScale = 1.03f)
+                (enter togetherWith exit).using(
+                    SizeTransform(clip = false) { _, _ -> TrueProofMotion.ExpressiveSpatial() },
+                )
+            },
+            contentAlignment = Alignment.CenterStart,
+            label = "reveal",
+        ) { isRevealed ->
+            if (isRevealed) {
+                RevealedVenue(
+                    title = revealedTitle,
+                    subtitle = revealedSubtitle,
+                    status = openingStatus,
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 72.dp)
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    RedactedBlocks(
+                        modifier = Modifier
+                            .weight(1f)
+                            .animateEnterExit(exit = shrinkHorizontally(tween(220), Alignment.Start) + fadeOut(tween(160))),
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Visibility,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            "TAP TO REVEAL",
+                            style = MaterialTheme.typography.eyebrow,
+                            color = scheme.primary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RevealedVenue(title: String, subtitle: String?, status: OpeningStatus) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OpeningStatusPill(status)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            Icons.Rounded.VisibilityOff,
+            contentDescription = "Hide again",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/** Two rows of censor blocks with a moving sheen. Drawn on one canvas; the sheen only redraws. */
+@Composable
+private fun RedactedBlocks(modifier: Modifier = Modifier) {
+    val block = MaterialTheme.colorScheme.onSurface
+    val sheenColor = MaterialTheme.colorScheme.primary
+    val sheen = rememberInfiniteTransition(label = "sheen")
+    val sweep by sheen.animateFloat(
+        initialValue = -0.4f,
+        targetValue = 1.4f,
+        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
+        label = "sweep",
+    )
+    Canvas(
+        modifier
+            .height(40.dp)
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+    ) {
+        drawRedactedRows(block)
+        val x = size.width * sweep
+        val band = size.width * 0.35f
+        drawRect(
+            brush = Brush.horizontalGradient(
+                0f to Color.Transparent,
+                0.5f to sheenColor.copy(alpha = 0.55f),
+                1f to Color.Transparent,
+                startX = x - band,
+                endX = x + band,
+            ),
+            blendMode = BlendMode.SrcAtop,
+        )
+    }
+}
+
+private val TopRow = floatArrayOf(0.38f, 0.2f, 0.3f)
+private val BottomRow = floatArrayOf(0.26f, 0.42f)
+
+private fun DrawScope.drawRedactedRows(color: Color) {
+    val gap = 6.dp.toPx()
+    val topHeight = 18.dp.toPx()
+    val bottomHeight = 12.dp.toPx()
+    val radius = CornerRadius(4.dp.toPx())
+    fun row(fractions: FloatArray, y: Float, h: Float, alpha: Float) {
+        var x = 0f
+        for (f in fractions) {
+            val w = size.width * f
+            drawRoundRect(color.copy(alpha = alpha), Offset(x, y), Size(w, h), radius)
+            x += w + gap
+        }
+    }
+    row(TopRow, 0f, topHeight, 0.92f)
+    row(BottomRow, size.height - bottomHeight, bottomHeight, 0.5f)
+}
+
+// endregion
+
+// region Page indicator
+
+private val DotSize = 8.dp
+private val ActiveWidth = 28.dp
+private val DotGap = 8.dp
+
+/**
+ * Pill dots where the active dot stretches into a bar and hands its length to the next dot as
+ * you swipe. Total width stays constant, so nothing around it shifts.
+ */
+@Composable
+fun ExpressivePageIndicator(
+    pageCount: Int,
+    currentPage: Int,
+    currentPageOffsetFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    PageIndicatorCanvas(pageCount, currentPage, modifier) { currentPage + currentPageOffsetFraction }
+}
+
+/**
+ * [PagerState] overload. Reads the scroll position during draw, so swiping redraws the dots
+ * without recomposing anything.
+ */
+@Composable
+fun ExpressivePageIndicator(
+    pagerState: PagerState,
+    modifier: Modifier = Modifier,
+) {
+    PageIndicatorCanvas(pagerState.pageCount, pagerState.currentPage, modifier) {
+        pagerState.currentPage + pagerState.currentPageOffsetFraction
+    }
+}
+
+@Composable
+private fun PageIndicatorCanvas(pageCount: Int, settledPage: Int, modifier: Modifier, position: () -> Float) {
+    val active = MaterialTheme.colorScheme.primary
+    val inactive = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f)
+    val count = pageCount.coerceAtLeast(1)
+    val width = DotSize * count + (ActiveWidth - DotSize) + DotGap * (count - 1)
+    Box(
+        modifier
+            .width(width)
+            .height(DotSize)
+            .semantics { contentDescription = "Page ${settledPage + 1} of $count" }
+            .drawWithCache {
+                val dot = DotSize.toPx()
+                val extra = ActiveWidth.toPx() - dot
+                val gap = DotGap.toPx()
+                val radius = CornerRadius(dot / 2f)
+                onDrawBehind {
+                    val p = position().coerceIn(0f, (count - 1).toFloat())
+                    var x = 0f
+                    for (i in 0 until count) {
+                        val activity = (1f - abs(p - i)).coerceIn(0f, 1f)
+                        val w = dot + extra * activity
+                        drawRoundRect(
+                            color = lerp(inactive, active, activity),
+                            topLeft = Offset(x, 0f),
+                            size = Size(w, dot),
+                            cornerRadius = radius,
+                        )
+                        x += w + gap
+                    }
+                }
+            },
+    )
+}
+
+// endregion
