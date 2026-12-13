@@ -5,7 +5,7 @@ import dev.trueproof.core.model.OpeningStatus
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
-import java.util.concurrent.ConcurrentHashMap
+import java.util.LinkedHashMap
 
 /**
  * Offline evaluator for a practical subset of OSM `opening_hours`.
@@ -20,10 +20,14 @@ class OsmOpeningHoursEvaluator(
     fun evaluateNow(openingHoursRaw: String?): OpeningStatus = evaluate(openingHoursRaw, clock.millis())
 
     override fun evaluate(openingHoursRaw: String?, epochMillis: Long): OpeningStatus {
+        return evaluate(openingHoursRaw, epochMillis, zoneId)
+    }
+
+    fun evaluate(openingHoursRaw: String?, epochMillis: Long, zone: ZoneId): OpeningStatus {
         if (openingHoursRaw.isNullOrBlank()) return OpeningStatus.UNKNOWN
         return try {
             val rules = compile(openingHoursRaw.trim()) ?: return OpeningStatus.UNKNOWN
-            val zoned = Instant.ofEpochMilli(epochMillis).atZone(zoneId)
+            val zoned = Instant.ofEpochMilli(epochMillis).atZone(zone)
             val day = zoned.dayOfWeek.value - 1
             val minute = zoned.hour * 60 + zoned.minute
             resolve(rules, day, minute)
@@ -33,51 +37,70 @@ class OsmOpeningHoursEvaluator(
     }
 
     private fun resolve(rules: List<Rule>, day: Int, minute: Int): OpeningStatus {
-        var open = false
-        var minutesUntilClose: Int? = null
-        for (rule in rules) {
-            when (val hit = match(rule, day, minute)) {
-                null -> Unit
-                Match.Closed -> {
-                    open = false
-                    minutesUntilClose = null
-                }
-                is Match.Open -> {
-                    open = true
-                    minutesUntilClose = hit.minutesUntilClose
-                }
-            }
-        }
-        if (!open) return OpeningStatus.CLOSED
-        val until = minutesUntilClose
-        if (until != null && until <= CLOSING_SOON_MINUTES) return OpeningStatus.CLOSING_SOON
+        val until = minutesUntilClose(effectiveSchedule(rules), day, minute) ?: return OpeningStatus.CLOSED
+        if (until <= CLOSING_SOON_MINUTES) return OpeningStatus.CLOSING_SOON
         return OpeningStatus.OPEN
     }
 
-    private sealed interface Match {
-        data object Closed : Match
-        data class Open(val minutesUntilClose: Int?) : Match
+    private fun effectiveSchedule(rules: List<Rule>): List<List<TimeRange>> {
+        val days = Array(7) { emptyList<TimeRange>() }
+        for (rule in rules) {
+            val windows = when {
+                rule.off -> emptyList()
+                rule.always -> listOf(TimeRange(0, MINUTES_PER_DAY))
+                else -> mergeWindows(rule.ranges)
+            }
+            for (weekday in rule.days) {
+                days[weekday] = windows
+            }
+        }
+        return days.toList()
+    }
+
+    private fun minutesUntilClose(schedule: List<List<TimeRange>>, day: Int, minute: Int): Int? {
+        for (window in schedule[day]) {
+            val sameDayEnd = minOf(window.endExclusive, MINUTES_PER_DAY)
+            if (minute >= window.startMinute && minute < sameDayEnd) {
+                var closeAt = window.endExclusive
+                if (closeAt == MINUTES_PER_DAY) {
+                    val continuation = schedule[(day + 1) % 7].firstOrNull { it.startMinute == 0 }
+                    if (continuation != null) {
+                        closeAt = MINUTES_PER_DAY + continuation.endExclusive.coerceAtMost(MINUTES_PER_DAY)
+                    }
+                }
+                return closeAt - minute
+            }
+        }
+        val yesterday = schedule[(day + 6) % 7]
+        for (window in yesterday) {
+            if (window.endExclusive <= MINUTES_PER_DAY) continue
+            val spillEnd = window.endExclusive - MINUTES_PER_DAY
+            if (minute < spillEnd) return spillEnd - minute
+        }
+        return null
+    }
+
+    private fun mergeWindows(ranges: List<TimeRange>): List<TimeRange> {
+        if (ranges.isEmpty()) return emptyList()
+        val sorted = ranges.sortedBy { it.startMinute }
+        val merged = ArrayList<TimeRange>(sorted.size)
+        var current = sorted.first()
+        for (next in sorted.drop(1)) {
+            if (next.startMinute <= current.endExclusive) {
+                current = TimeRange(current.startMinute, maxOf(current.endExclusive, next.endExclusive))
+            } else {
+                merged += current
+                current = next
+            }
+        }
+        merged += current
+        return merged
     }
 
     private data class TimeRange(
         val startMinute: Int,
         val endExclusive: Int,
-    ) {
-        fun minutesOpenFrom(minute: Int): Int? {
-            val todayCutoff = minOf(endExclusive, MINUTES_PER_DAY)
-            if (minute >= startMinute && minute < todayCutoff) {
-                return endExclusive - minute
-            }
-            return null
-        }
-
-        fun minutesOpenFromSpill(minute: Int): Int? {
-            if (endExclusive <= MINUTES_PER_DAY) return null
-            val spillEnd = endExclusive - MINUTES_PER_DAY
-            if (minute < spillEnd) return spillEnd - minute
-            return null
-        }
-    }
+    )
 
     private data class Rule(
         val days: Set<Int>,
@@ -86,26 +109,14 @@ class OsmOpeningHoursEvaluator(
         val always: Boolean,
     )
 
-    private fun match(rule: Rule, day: Int, minute: Int): Match? {
-        if (rule.always) return Match.Open(minutesUntilClose = null)
-        if (rule.off) return if (day in rule.days) Match.Closed else null
-        if (day in rule.days) {
-            val until = earliest(rule.ranges) { it.minutesOpenFrom(minute) }
-            if (until != null) return Match.Open(until)
-        }
-        val yesterday = (day + 6) % 7
-        if (yesterday in rule.days) {
-            val until = earliest(rule.ranges) { it.minutesOpenFromSpill(minute) }
-            if (until != null) return Match.Open(until)
-        }
-        return null
-    }
-
     private fun compile(raw: String): List<Rule>? {
-        val cached = cache[raw]
-        if (cached != null) return cached.rules
+        synchronized(cache) {
+            cache[raw]?.let { return it.rules }
+        }
         val parsed = parse(raw)
-        cache[raw] = Compiled(parsed)
+        synchronized(cache) {
+            cache[raw] = Compiled(parsed)
+        }
         return parsed
     }
 
@@ -227,15 +238,6 @@ class OsmOpeningHoursEvaluator(
         return days
     }
 
-    private inline fun earliest(ranges: List<TimeRange>, selector: (TimeRange) -> Int?): Int? {
-        var best: Int? = null
-        for (range in ranges) {
-            val value = selector(range) ?: continue
-            if (best == null || value < best) best = value
-        }
-        return best
-    }
-
     private data class Compiled(val rules: List<Rule>?)
 
     companion object {
@@ -261,6 +263,11 @@ class OsmOpeningHoursEvaluator(
         private val KEYWORD_REGEX = Regex("""(?i)\b(off|closed|open)\b""")
         private val OFF_REGEX = Regex("""(?i)\b(off|closed)\b""")
         private val OPEN_REGEX = Regex("""(?i)\bopen\b""")
-        private val cache = ConcurrentHashMap<String, Compiled>()
+        private const val CACHE_LIMIT = 512
+        private val cache = object : LinkedHashMap<String, Compiled>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Compiled>?): Boolean {
+                return size > CACHE_LIMIT
+            }
+        }
     }
 }

@@ -5,6 +5,8 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dev.trueproof.core.data.TrueProofDataGraph
 import dev.trueproof.core.model.GeoPoint
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
 
 class PrefetchPoiWorker(
     context: Context,
@@ -16,13 +18,21 @@ class PrefetchPoiWorker(
         val longitude = inputData.getDouble(KEY_LON, Double.NaN)
         if (!latitude.isFinite() || !longitude.isFinite()) return Result.failure()
         val graph = TrueProofDataGraph.create(applicationContext)
-        graph.poiRepository.ensureSeedLoaded()
-        val refreshed = graph.poiRepository.refreshNearby(
-            origin = GeoPoint(latitude, longitude),
-            radiusMeters = 5_000.0,
-            forceNetwork = false,
-        )
-        return if (refreshed.isSuccess) Result.success() else Result.retry()
+        return try {
+            graph.poiRepository.ensureSeedLoaded()
+            val refreshed = graph.poiRepository.refreshNearby(
+                origin = GeoPoint(latitude, longitude),
+                radiusMeters = 5_000.0,
+                forceNetwork = false,
+            )
+            when {
+                refreshed.isSuccess -> Result.success()
+                refreshed.exceptionOrNull() is IOException && runAttemptCount < 3 -> Result.retry()
+                else -> Result.failure()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        }
     }
 
     companion object {

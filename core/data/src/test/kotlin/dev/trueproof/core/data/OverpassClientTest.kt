@@ -104,6 +104,35 @@ class OverpassClientTest {
     }
 
     @Test
+    fun http200RuntimeRemarkFailsOverToTheNextMirror() = runBlocking {
+        val first = MockWebServer()
+        val second = MockWebServer()
+        first.start()
+        second.start()
+        try {
+            first.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"remark":"runtime error: Query timed out"}"""),
+            )
+            second.enqueue(MockResponse().setResponseCode(200).setBody(SAMPLE_BODY))
+            val client = OverpassClient(
+                mirrors = listOf(
+                    first.url("/api/interpreter").toString(),
+                    second.url("/api/interpreter").toString(),
+                ),
+            )
+            val pois = client.fetchPois(box)
+            assertEquals(2, pois.size)
+            assertEquals(1, first.requestCount)
+            assertEquals(1, second.requestCount)
+        } finally {
+            first.shutdown()
+            second.shutdown()
+        }
+    }
+
+    @Test
     fun clientErrorDoesNotContinueToTheNextMirror() = runBlocking {
         val first = MockWebServer()
         val second = MockWebServer()

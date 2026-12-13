@@ -7,17 +7,20 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import dev.trueproof.core.data.SpatialGrid
+import dev.trueproof.core.data.db.CacheGate
 import dev.trueproof.core.data.db.CachePolicy
 import dev.trueproof.core.data.db.OfflineRegionPackEntity
+import dev.trueproof.core.data.db.PackTooLargeException
 import dev.trueproof.core.data.db.PoiCacheWriter
 import dev.trueproof.core.data.db.PoiEntity
 import dev.trueproof.core.data.db.StorageBudgetEnforcer
 import dev.trueproof.core.data.db.StorageEstimate
 import dev.trueproof.core.data.db.TrueProofDatabase
+import dev.trueproof.core.data.db.cachedPoisInCells
 import dev.trueproof.core.data.db.cellKeyOf
-import dev.trueproof.core.data.db.loadCells
 import dev.trueproof.core.data.db.mergePois
 import dev.trueproof.core.data.db.toModel
+import dev.trueproof.core.model.GeoMath
 import dev.trueproof.core.data.osm.PoiRemoteSource
 import dev.trueproof.core.data.seed.SeedAtlasLoader
 import dev.trueproof.core.data.worker.PrefetchPoiWorker
@@ -45,6 +48,7 @@ class DefaultOfflinePackManager internal constructor(
     private val remote: PoiRemoteSource,
     private val cacheWriter: PoiCacheWriter,
     private val storageBudget: StorageBudgetEnforcer,
+    private val cacheGate: CacheGate,
     private val seedAtlasLoader: SeedAtlasLoader,
     private val preferences: PreferencesRepository,
     private val workManager: () -> WorkManager,
@@ -81,10 +85,16 @@ class DefaultOfflinePackManager internal constructor(
         val radiusMeters = safeRadiusKm * 1000.0
         val cells = SpatialGrid.cellsCovering(center, radiusMeters)
         val label = name.ifBlank { "Offline region" }
+        val generation = cacheGate.generation()
         return try {
             val now = clock.millis()
             if (cacheWriter.cellsAreFresh(cells, now)) {
-                val pack = recordPack(label, center, safeRadiusKm, now, fromNetwork = false)
+                val pack = cacheGate.exclusive {
+                    if (cacheGate.generation() != generation) {
+                        throw CacheClearedException()
+                    }
+                    recordPack(label, center, safeRadiusKm, now, fromNetwork = false)
+                }
                 progress.value = SyncProgress.Completed(
                     poiCount = pack.poiCount,
                     fromCache = true,
@@ -109,24 +119,50 @@ class DefaultOfflinePackManager internal constructor(
                     statusMessage = "Fetching area ${index + 1} of ${chunks.size.coerceAtLeast(1)}",
                 )
             }
-            val written = mergePois(fetched).filter { poi ->
-                cellKeyOf(poi) in allowed &&
-                    GeoMathDistance.within(center, poi.latitude, poi.longitude, radiusMeters)
+            val written = mergePois(fetched).filter { cellKeyOf(it) in allowed }
+            val inRadius = written.filter { poi ->
+                GeoMath.haversineMeters(center, GeoPoint(poi.latitude, poi.longitude)) <= radiusMeters
             }
-            cacheWriter.replaceCells(cells, written, now)
-            val pack = recordPack(label, center, safeRadiusKm, now, fromNetwork = true)
             val budgetMb = preferences.preferences.first().offlineStorageBudgetMb
-            storageBudget.enforce(budgetMb)
-            val stored = database.offlinePackDao().packById(pack.id)?.toModel() ?: pack
+            var recorded: OfflineRegionPack? = null
+            cacheGate.exclusive {
+                if (cacheGate.generation() != generation) {
+                    throw CacheClearedException()
+                }
+                database.poiDao().runInTransaction {
+                    cacheWriter.writeCells(cells, written, now)
+                    val saved = recordPack(
+                        name = label,
+                        center = center,
+                        radiusKm = safeRadiusKm,
+                        nowEpochMs = now,
+                        fromNetwork = true,
+                        inRadius = inRadius,
+                    )
+                    val fits = storageBudget.enforceLocked(
+                        budgetMb = budgetMb,
+                        protectedKeys = allowed,
+                        evictProtected = false,
+                    )
+                    if (!fits) {
+                        throw PackTooLargeException("Offline pack exceeds the storage budget")
+                    }
+                    recorded = saved
+                }
+            }
+            val pack = checkNotNull(recorded)
             progress.value = SyncProgress.Completed(
-                poiCount = stored.poiCount,
+                poiCount = pack.poiCount,
                 fromCache = false,
             )
-            Result.success(stored)
+            Result.success(pack)
         } catch (cancelled: CancellationException) {
+            progress.value = SyncProgress.Idle
             throw cancelled
-        } catch (error: Throwable) {
-            val fallback = database.offlinePackDao().cellCount() > 0 || database.poiDao().count() > 0
+        } catch (error: Exception) {
+            val fallback = runCatching {
+                database.offlinePackDao().cellCount() > 0 || database.poiDao().count() > 0
+            }.getOrDefault(false)
             progress.value = SyncProgress.Failed(
                 reason = error.message ?: "Download failed",
                 hasCachedFallback = fallback,
@@ -136,39 +172,48 @@ class DefaultOfflinePackManager internal constructor(
     }
 
     override suspend fun deletePack(packId: String) {
-        val pack = database.offlinePackDao().packById(packId) ?: return
-        database.offlinePackDao().deletePack(packId)
-        val removed = SpatialGrid.cellsCovering(
-            GeoPoint(pack.centerLat, pack.centerLon),
-            pack.radiusKm * 1000.0,
-        )
-        val stillCovered = database.offlinePackDao().allPacks().flatMap { other ->
-            SpatialGrid.cellsCovering(
-                GeoPoint(other.centerLat, other.centerLon),
-                other.radiusKm * 1000.0,
-            ).map { it.key }
-        }.toHashSet()
-        database.poiDao().runInTransaction {
-            for (cell in removed) {
-                if (cell.key in stillCovered) continue
-                database.poiDao().deleteCachedInCell(cell.cellLat, cell.cellLon)
-                database.offlinePackDao().deleteCell(cell.key)
+        cacheGate.exclusive {
+            val pack = database.offlinePackDao().packById(packId) ?: return@exclusive
+            database.poiDao().runInTransaction {
+                database.offlinePackDao().deletePack(packId)
+                val removed = SpatialGrid.cellsCovering(
+                    GeoPoint(pack.centerLat, pack.centerLon),
+                    pack.radiusKm * 1000.0,
+                )
+                val stillCovered = database.offlinePackDao().allPacks().flatMap { other ->
+                    SpatialGrid.cellsCovering(
+                        GeoPoint(other.centerLat, other.centerLon),
+                        other.radiusKm * 1000.0,
+                    ).map { it.key }
+                }.toHashSet()
+                for (cell in removed) {
+                    if (cell.key in stillCovered) continue
+                    database.poiDao().deleteCachedInCell(cell.cellLat, cell.cellLon)
+                    database.offlinePackDao().deleteCell(cell.key)
+                }
             }
         }
     }
 
     override suspend fun clearAllCachedData() {
-        database.poiDao().runInTransaction {
-            database.poiDao().deleteCached()
-            database.offlinePackDao().deleteAllCells()
-            database.offlinePackDao().deleteAllPacks()
+        cacheGate.exclusive {
+            cacheGate.bumpGeneration()
+            database.poiDao().runInTransaction {
+                database.poiDao().deleteCached()
+                database.offlinePackDao().deleteAllCells()
+                database.offlinePackDao().deleteAllPacks()
+            }
         }
         seedAtlasLoader.ensureSeedLoaded()
         progress.value = SyncProgress.Idle
     }
 
     override suspend fun enforceStorageBudget(budgetMb: Int) {
-        storageBudget.enforce(budgetMb)
+        cacheGate.exclusive {
+            database.poiDao().runInTransaction {
+                storageBudget.enforceLocked(budgetMb)
+            }
+        }
     }
 
     override fun scheduleBackgroundPrefetch(origin: GeoPoint) {
@@ -204,18 +249,22 @@ class DefaultOfflinePackManager internal constructor(
         radiusKm: Int,
         nowEpochMs: Long,
         fromNetwork: Boolean,
+        inRadius: List<PoiEntity>? = null,
     ): OfflineRegionPack {
         val id = packId(name, center, radiusKm)
         val cells = SpatialGrid.cellsCovering(center, radiusKm * 1000.0)
-        val rows = database.loadCells(cells.map { it.key })
+        val radiusMeters = radiusKm * 1000.0
+        val counted = inRadius ?: database.cachedPoisInCells(cells).filter { poi ->
+            GeoMath.haversineMeters(center, GeoPoint(poi.latitude, poi.longitude)) <= radiusMeters
+        }
         val entity = OfflineRegionPackEntity(
             id = id,
             name = name,
             centerLat = center.latitude,
             centerLon = center.longitude,
             radiusKm = radiusKm,
-            poiCount = rows.sumOf { it.poiCount },
-            estimatedBytes = rows.sumOf { it.estimatedBytes },
+            poiCount = counted.size,
+            estimatedBytes = StorageEstimate.bytesFor(counted),
             downloadedAtEpochMs = if (fromNetwork) {
                 nowEpochMs
             } else {
@@ -242,11 +291,4 @@ class DefaultOfflinePackManager internal constructor(
     }
 }
 
-private object GeoMathDistance {
-    fun within(center: GeoPoint, latitude: Double, longitude: Double, radiusMeters: Double): Boolean {
-        return dev.trueproof.core.model.GeoMath.haversineMeters(
-            center,
-            GeoPoint(latitude, longitude),
-        ) <= radiusMeters
-    }
-}
+private class CacheClearedException : Exception("Cache was cleared during download")

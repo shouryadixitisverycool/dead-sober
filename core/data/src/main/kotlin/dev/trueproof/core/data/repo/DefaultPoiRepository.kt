@@ -2,12 +2,14 @@ package dev.trueproof.core.data.repo
 
 import dev.trueproof.core.data.NetworkStatus
 import dev.trueproof.core.data.SpatialGrid
+import dev.trueproof.core.data.db.CacheGate
 import dev.trueproof.core.data.db.CachePolicy
 import dev.trueproof.core.data.db.PoiCacheWriter
 import dev.trueproof.core.data.db.PoiEntity
 import dev.trueproof.core.data.db.SpatialCellEntity
 import dev.trueproof.core.data.db.StorageBudgetEnforcer
 import dev.trueproof.core.data.db.TrueProofDatabase
+import dev.trueproof.core.data.hours.OsmOpeningHoursEvaluator
 import dev.trueproof.core.data.db.cellKeyOf
 import dev.trueproof.core.data.db.loadCells
 import dev.trueproof.core.data.db.mergePois
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.Clock
+import java.time.ZoneId
 
 class DefaultPoiRepository internal constructor(
     private val database: TrueProofDatabase,
@@ -49,6 +52,8 @@ class DefaultPoiRepository internal constructor(
     private val seedAtlasLoader: SeedAtlasLoader,
     private val networkStatus: NetworkStatus,
     private val storageBudget: StorageBudgetEnforcer,
+    private val cacheWriter: PoiCacheWriter,
+    private val cacheGate: CacheGate,
     private val preferences: PreferencesRepository,
     private val clock: Clock = Clock.systemUTC(),
     private val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
@@ -68,9 +73,11 @@ class DefaultPoiRepository internal constructor(
             observeInBox(box, category.bitmask),
             database.offlinePackDao().observeCells(),
             networkStatus.observe().distinctUntilChanged(),
-        ) { entities, allCells, online ->
+            preferences.preferences,
+        ) { entities, allCells, online, prefs ->
             val now = clock.millis()
-            val candidates = rank(entities, origin, category, radiusMeters, now)
+            val zone = if (prefs.demoModeEnabled) DemoCities.zoneId(prefs.demoCityId) else null
+            val candidates = rank(entities, origin, category, radiusMeters, now, zone)
             val visible = if (openNowOnly) candidates.filter { isOpenish(it.openingStatus) } else candidates
             val sorted = visible.sortedWith(
                 compareBy<RankedPoi> { rankKey(it) }
@@ -111,7 +118,7 @@ class DefaultPoiRepository internal constructor(
         return try {
             val cells = SpatialGrid.cellsCovering(origin, radiusMeters)
             val now = clock.millis()
-            if (!forceNetwork && storageWriter.cellsAreFresh(cells, now)) {
+            if (!forceNetwork && cacheWriter.cellsAreFresh(cells, now)) {
                 database.touchCells(cells.map { it.key }, now)
                 val count = database.loadCellPoiCount(cells)
                 return Result.success(count)
@@ -119,14 +126,26 @@ class DefaultPoiRepository internal constructor(
             if (!networkStatus.isOnline()) {
                 return Result.failure(IOException("Offline"))
             }
+            val generation = cacheGate.generation()
             val written = fetchCells(cells)
-            storageWriter.replaceCells(cells, written, now)
-            val budgetMb = preferences.preferences.first().offlineStorageBudgetMb
-            storageBudget.enforce(budgetMb)
-            Result.success(written.size)
+            cacheGate.exclusive {
+                if (cacheGate.generation() != generation) {
+                    return@exclusive Result.failure(IllegalStateException("Cache was cleared during refresh"))
+                }
+                val budgetMb = preferences.preferences.first().offlineStorageBudgetMb
+                database.poiDao().runInTransaction {
+                    cacheWriter.writeCells(cells, written, now)
+                    storageBudget.enforceLocked(
+                        budgetMb = budgetMb,
+                        protectedKeys = cells.mapTo(HashSet()) { it.key },
+                        evictProtected = true,
+                    )
+                }
+                Result.success(written.size)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: Throwable) {
+        } catch (error: Exception) {
             Result.failure(error)
         }
     }
@@ -136,8 +155,6 @@ class DefaultPoiRepository internal constructor(
     }
 
     override fun availableDemoCities(): List<DemoCity> = DemoCities.all
-
-    private val storageWriter = PoiCacheWriter(database)
 
     private suspend fun fetchCells(cells: List<SpatialGrid.Cell>): List<PoiEntity> {
         if (cells.isEmpty()) return emptyList()
@@ -198,6 +215,7 @@ class DefaultPoiRepository internal constructor(
         category: PoiCategory,
         radiusMeters: Double,
         nowEpochMs: Long,
+        zoneId: ZoneId?,
     ): List<RankedPoi> {
         val ranked = ArrayList<RankedPoi>(entities.size)
         for (entity in entities) {
@@ -208,11 +226,20 @@ class DefaultPoiRepository internal constructor(
                 poi = poi,
                 distanceMeters = distance,
                 bearingDegrees = GeoMath.initialBearingDegrees(origin, poi.location),
-                openingStatus = openingHoursEvaluator.evaluate(poi.openingHoursRaw, nowEpochMs),
+                openingStatus = openingStatus(poi.openingHoursRaw, nowEpochMs, zoneId),
                 walkingMinutesEstimate = GeoMath.walkingMinutesEstimate(distance),
             )
         }
         return ranked
+    }
+
+    private fun openingStatus(raw: String?, epochMillis: Long, zoneId: ZoneId?): OpeningStatus {
+        val evaluator = openingHoursEvaluator
+        return if (zoneId != null && evaluator is OsmOpeningHoursEvaluator) {
+            evaluator.evaluate(raw, epochMillis, zoneId)
+        } else {
+            evaluator.evaluate(raw, epochMillis)
+        }
     }
 
     private fun freshnessOf(

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import dev.trueproof.core.data.db.CacheGate
 import dev.trueproof.core.data.db.PoiEntity
 import dev.trueproof.core.data.db.SpatialCellEntity
 import dev.trueproof.core.data.db.TrueProofDatabase
@@ -16,6 +17,7 @@ import dev.trueproof.core.data.seed.SeedAtlasLoader
 import dev.trueproof.core.model.DataFreshness
 import dev.trueproof.core.model.DistanceUnit
 import dev.trueproof.core.model.GeoBoundingBox
+import dev.trueproof.core.model.GeoMath
 import dev.trueproof.core.model.GeoPoint
 import dev.trueproof.core.model.OpeningStatus
 import dev.trueproof.core.model.PoiCategory
@@ -26,7 +28,6 @@ import dev.trueproof.core.model.ThemeMode
 import dev.trueproof.core.model.UserPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,7 +74,8 @@ class TrueProofDatabaseAndRepositoryTest {
     private fun runDbTest(block: suspend () -> Unit) {
         val failure = AtomicReference<Throwable>()
         val worker = Thread {
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val job = SupervisorJob()
+            val scope = CoroutineScope(job + Dispatchers.IO)
             try {
                 runBlocking(Dispatchers.IO) {
                     database = Room.inMemoryDatabaseBuilder(context, TrueProofDatabase::class.java)
@@ -85,6 +87,7 @@ class TrueProofDatabaseAndRepositoryTest {
                     preferences = MemoryPreferences()
                     val seedLoader = SeedAtlasLoader(context, database)
                     val evaluator = OsmOpeningHoursEvaluator(ZoneOffset.UTC, clock)
+                    val gate = CacheGate()
                     val writer = dev.trueproof.core.data.db.PoiCacheWriter(database)
                     val budget = dev.trueproof.core.data.db.StorageBudgetEnforcer(database)
                     repository = DefaultPoiRepository(
@@ -94,6 +97,8 @@ class TrueProofDatabaseAndRepositoryTest {
                         seedAtlasLoader = seedLoader,
                         networkStatus = network,
                         storageBudget = budget,
+                        cacheWriter = writer,
+                        cacheGate = gate,
                         preferences = preferences,
                         clock = clock,
                         appScope = scope,
@@ -103,6 +108,7 @@ class TrueProofDatabaseAndRepositoryTest {
                         remote = remote,
                         cacheWriter = writer,
                         storageBudget = budget,
+                        cacheGate = gate,
                         seedAtlasLoader = seedLoader,
                         preferences = preferences,
                         workManager = { error("WorkManager is not used in this test") },
@@ -111,13 +117,13 @@ class TrueProofDatabaseAndRepositoryTest {
                     try {
                         block()
                     } finally {
+                        job.cancel()
+                        job.join()
                         database.close()
                     }
                 }
             } catch (error: Throwable) {
                 failure.set(error)
-            } finally {
-                scope.cancel()
             }
         }
         worker.start()
@@ -524,6 +530,89 @@ class TrueProofDatabaseAndRepositoryTest {
         )
         repo.update { updated }
         assertEquals(updated, repo.preferences.first())
+    }
+
+    @Test(timeout = 30_000)
+    fun packDownloadKeepsVenuesOutsideTheCircleInTheSameCell() = runDbTest {
+        network.online = true
+        val center = GeoPoint(0.01, 0.01)
+        val far = GeoPoint(0.049, 0.01)
+        assertEquals(SpatialGrid.cellOf(center), SpatialGrid.cellOf(far))
+        assertTrue(GeoMath.haversineMeters(center, far) > 1_000.0)
+        remote.pois = listOf(
+            poi(id = 11L, name = "Inside Circle", lat = center.latitude, lon = center.longitude, category = PoiCategory.LIQUOR_STORE.bitmask, hours = "24/7", seed = false),
+            poi(id = 12L, name = "Same Cell Outside", lat = far.latitude, lon = far.longitude, category = PoiCategory.LIQUOR_STORE.bitmask, hours = "24/7", seed = false),
+        )
+        val pack = packs.downloadRegionPack("Edge Pack", center, radiusKm = 1).getOrThrow()
+        assertEquals(1, pack.poiCount)
+        val stored = database.poiDao().cachedInCellSpan(
+            minCellLat = SpatialGrid.cellLat(center.latitude),
+            maxCellLat = SpatialGrid.cellLat(center.latitude),
+            minCellLon = SpatialGrid.cellLon(center.longitude),
+            maxCellLon = SpatialGrid.cellLon(center.longitude),
+        )
+        assertEquals(setOf("Inside Circle", "Same Cell Outside"), stored.map { it.name }.toSet())
+    }
+
+    @Test(timeout = 30_000)
+    fun oversizedPackIsRejectedWithoutSaving() = runDbTest {
+        network.online = true
+        preferences.update { it.copy(offlineStorageBudgetMb = 1) }
+        remote.pois = listOf(
+            poi(
+                id = 21L,
+                name = "X".repeat(1_500_000),
+                lat = 0.0,
+                lon = 0.0,
+                category = PoiCategory.LIQUOR_STORE.bitmask,
+                hours = "24/7",
+                seed = false,
+            ),
+        )
+        val result = packs.downloadRegionPack("Too Big", GeoPoint(0.0, 0.0), radiusKm = 1)
+        assertTrue(result.isFailure)
+        assertTrue(packs.syncProgress.value is SyncProgress.Failed)
+        assertEquals(0, database.offlinePackDao().cellCount())
+        assertTrue(database.offlinePackDao().allPacks().isEmpty())
+    }
+
+    @Test(timeout = 30_000)
+    fun liveCellHidesSeedRowsInThatCell() = runDbTest {
+        val seedPoi = poi(
+            id = 9_000_000_000_001L,
+            name = "Seed Ghost",
+            lat = 0.01,
+            lon = 0.01,
+            category = PoiCategory.LIQUOR_STORE.bitmask,
+            hours = "24/7",
+            seed = true,
+        )
+        val livePoi = poi(
+            id = 31L,
+            name = "Live Bottle",
+            lat = 0.011,
+            lon = 0.011,
+            category = PoiCategory.LIQUOR_STORE.bitmask,
+            hours = "24/7",
+            seed = false,
+        )
+        database.poiDao().insertAll(listOf(seedPoi, livePoi))
+        val cell = SpatialGrid.cellOf(seedPoi.latitude, seedPoi.longitude)
+        database.offlinePackDao().upsertCells(
+            listOf(
+                SpatialCellEntity(
+                    cellKey = cell.key,
+                    cellLat = cell.cellLat,
+                    cellLon = cell.cellLon,
+                    fetchedAtEpochMs = clock.millis(),
+                    lastAccessedAtEpochMs = clock.millis(),
+                    poiCount = 1,
+                    estimatedBytes = 200L,
+                ),
+            ),
+        )
+        val visible = awaitPois(GeoPoint(0.01, 0.01), PoiCategory.LIQUOR_STORE, radiusMeters = 2_000.0, limit = 10)
+        assertEquals(listOf("Live Bottle"), visible.items.map { it.poi.name })
     }
 
     private fun openSeedAsset(): ByteArray {

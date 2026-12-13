@@ -6,6 +6,7 @@ import dev.trueproof.core.data.db.PoiEntity
 import dev.trueproof.core.data.db.TrueProofDatabase
 import dev.trueproof.core.model.DemoCity
 import dev.trueproof.core.model.GeoPoint
+import java.time.ZoneId
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
@@ -17,6 +18,15 @@ import java.io.InputStream
 import java.util.zip.GZIPInputStream
 
 internal object DemoCities {
+    fun zoneId(cityId: String): ZoneId = when (cityId) {
+        "nyc_east_village" -> ZoneId.of("America/New_York")
+        "london_soho" -> ZoneId.of("Europe/London")
+        "tokyo_shibuya" -> ZoneId.of("Asia/Tokyo")
+        "sf_mission" -> ZoneId.of("America/Los_Angeles")
+        "chicago_west_loop", "austin_sixth" -> ZoneId.of("America/Chicago")
+        else -> ZoneId.systemDefault()
+    }
+
     val all: List<DemoCity> = listOf(
         DemoCity(
             id = "nyc_east_village",

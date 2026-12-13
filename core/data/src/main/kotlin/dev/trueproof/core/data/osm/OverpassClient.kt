@@ -4,19 +4,24 @@ import dev.trueproof.core.data.SpatialGrid
 import dev.trueproof.core.data.db.PoiEntity
 import dev.trueproof.core.model.GeoBoundingBox
 import dev.trueproof.core.model.PoiCategory
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import okio.Buffer
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 fun interface PoiRemoteSource {
     suspend fun fetchPois(box: GeoBoundingBox): List<PoiEntity>
@@ -25,24 +30,22 @@ fun interface PoiRemoteSource {
 class OverpassClient(
     private val httpClient: OkHttpClient = sharedClient,
     private val mirrors: List<String> = DEFAULT_MIRRORS,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val nowEpochMs: () -> Long = System::currentTimeMillis,
 ) : PoiRemoteSource {
 
-    override suspend fun fetchPois(box: GeoBoundingBox): List<PoiEntity> = withContext(ioDispatcher) {
+    override suspend fun fetchPois(box: GeoBoundingBox): List<PoiEntity> {
         if (mirrors.isEmpty()) throw IOException("No Overpass mirrors configured")
         val query = buildOverpassQuery(box)
         var lastError: IOException? = null
         for (mirror in mirrors) {
+            currentCoroutineContext().ensureActive()
             try {
                 when (val attempt = execute(mirror, query)) {
-                    is Attempt.Ok -> return@withContext parseElements(attempt.body, nowEpochMs())
+                    is Attempt.Ok -> return parseElements(attempt.body, nowEpochMs())
                     Attempt.Retry -> {
                         lastError = IOException("Overpass mirror unavailable: $mirror")
                     }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
             } catch (fatal: FatalHttpStatus) {
                 throw fatal
             } catch (io: IOException) {
@@ -58,24 +61,47 @@ class OverpassClient(
      * HTTP 429 and 5xx are retryable. Other HTTP errors fail the request.
      * Socket failures throw [IOException] so the caller can try the next mirror.
      */
-    private fun execute(mirror: String, query: String): Attempt {
+    private suspend fun execute(mirror: String, query: String): Attempt {
         val request = Request.Builder()
             .url(mirror)
             .header("User-Agent", USER_AGENT)
             .post(FormBody.Builder().add("data", query).build())
             .build()
-        httpClient.newCall(request).execute().use { response ->
-            val code = response.code
-            if (code == 429 || code in 500..599) return Attempt.Retry
-            if (!response.isSuccessful) {
-                throw FatalHttpStatus("Overpass HTTP $code from $mirror")
-            }
-            return Attempt.Ok(response.body?.string().orEmpty())
+        return suspendCancellableCoroutine { continuation ->
+            val call = httpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val attempt = response.use { readAttempt(mirror, it) }
+                        if (continuation.isActive) continuation.resume(attempt)
+                    } catch (error: Throwable) {
+                        if (continuation.isActive) continuation.resumeWithException(error)
+                    }
+                }
+            })
         }
+    }
+
+    private fun readAttempt(mirror: String, response: Response): Attempt {
+        val code = response.code
+        if (code == 429 || code in 500..599) return Attempt.Retry
+        if (!response.isSuccessful) {
+            throw FatalHttpStatus("Overpass HTTP $code from $mirror")
+        }
+        val payload = response.body?.readCapped() ?: throw IOException("Empty Overpass response from $mirror")
+        return Attempt.Ok(payload)
     }
 
     private fun parseElements(body: String, fetchedAtEpochMs: Long): List<PoiEntity> {
         val payload = json.decodeFromString(OverpassResponse.serializer(), body)
+        if (payload.elements == null || isRuntimeRemark(payload.remark)) {
+            throw IOException(payload.remark ?: "Overpass response did not include elements")
+        }
         val merged = LinkedHashMap<Long, PoiEntity>()
         for (element in payload.elements) {
             val entity = element.toEntity(fetchedAtEpochMs) ?: continue
@@ -110,6 +136,14 @@ class OverpassClient(
         private val json = Json {
             ignoreUnknownKeys = true
             isLenient = true
+        }
+
+        internal const val MAX_BODY_BYTES: Long = 8L * 1024L * 1024L
+
+        private fun isRuntimeRemark(remark: String?): Boolean {
+            if (remark.isNullOrBlank()) return false
+            val normalized = remark.lowercase(Locale.US)
+            return "runtime error" in normalized || "timeout" in normalized || "timed out" in normalized
         }
 
         internal fun buildOverpassQuery(box: GeoBoundingBox): String {
@@ -170,7 +204,8 @@ internal fun stableOsmId(type: String, osmId: Long): Long {
 
 @Serializable
 private data class OverpassResponse(
-    val elements: List<OverpassElement> = emptyList(),
+    val remark: String? = null,
+    val elements: List<OverpassElement>? = null,
 )
 
 @Serializable
@@ -213,6 +248,20 @@ private data class OverpassElement(
             updatedAtEpochMs = fetchedAtEpochMs,
             isSeedData = false,
         )
+    }
+}
+
+private fun okhttp3.ResponseBody.readCapped(): String {
+    val source = source()
+    val buffer = Buffer()
+    var total = 0L
+    while (true) {
+        val read = source.read(buffer, 8_192)
+        if (read == -1L) return buffer.readUtf8()
+        total += read
+        if (total > OverpassClient.MAX_BODY_BYTES) {
+            throw IOException("Overpass response exceeded ${OverpassClient.MAX_BODY_BYTES} bytes")
+        }
     }
 }
 

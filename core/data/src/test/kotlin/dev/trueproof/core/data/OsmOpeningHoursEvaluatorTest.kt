@@ -63,7 +63,7 @@ class OsmOpeningHoursEvaluatorTest {
         assertEquals(OpeningStatus.OPEN, utc.evaluate(week, at(DayOfWeek.FRIDAY, 23, 0)))
         assertEquals(OpeningStatus.OPEN, utc.evaluate(week, at(DayOfWeek.SATURDAY, 1, 0)))
         assertEquals(OpeningStatus.CLOSED, utc.evaluate(week, at(DayOfWeek.SATURDAY, 3, 0)))
-        assertEquals(OpeningStatus.CLOSED, utc.evaluate(week, at(DayOfWeek.SUNDAY, 1, 0)))
+        assertEquals(OpeningStatus.OPEN, utc.evaluate(week, at(DayOfWeek.SUNDAY, 1, 0)))
         assertEquals(OpeningStatus.CLOSED, utc.evaluate(week, at(DayOfWeek.SUNDAY, 15, 0)))
     }
 
@@ -83,6 +83,23 @@ class OsmOpeningHoursEvaluatorTest {
         assertEquals(OpeningStatus.OPEN, utc.evaluate(everyNight, at(DayOfWeek.TUESDAY, 21, 0)))
         assertEquals(OpeningStatus.CLOSING_SOON, utc.evaluate(everyNight, at(DayOfWeek.WEDNESDAY, 3, 30)))
         assertEquals(OpeningStatus.CLOSED, utc.evaluate(everyNight, at(DayOfWeek.WEDNESDAY, 5, 0)))
+    }
+
+    @Test
+    fun laterRuleReplacesTheDayAndAdjacentWindowsMerge() {
+        val narrowedSunday = "Mo-Su 09:00-21:00; Su 10:00-18:00"
+        assertEquals(OpeningStatus.CLOSED, utc.evaluate(narrowedSunday, at(DayOfWeek.SUNDAY, 9, 30)))
+        assertEquals(OpeningStatus.OPEN, utc.evaluate(narrowedSunday, at(DayOfWeek.SUNDAY, 12, 0)))
+        assertEquals(OpeningStatus.OPEN, utc.evaluate(narrowedSunday, at(DayOfWeek.MONDAY, 9, 30)))
+
+        val sundayOff = "Mo-Su 18:00-02:00; Su off"
+        assertEquals(OpeningStatus.CLOSED, utc.evaluate(sundayOff, at(DayOfWeek.MONDAY, 1, 0)))
+        assertEquals(OpeningStatus.CLOSED, utc.evaluate(sundayOff, at(DayOfWeek.SUNDAY, 20, 0)))
+        assertEquals(OpeningStatus.OPEN, utc.evaluate(sundayOff, at(DayOfWeek.SATURDAY, 20, 0)))
+
+        val adjacent = "Mo-Fr 10:00-14:00,14:00-18:00"
+        assertEquals(OpeningStatus.OPEN, utc.evaluate(adjacent, at(DayOfWeek.MONDAY, 13, 30)))
+        assertEquals(OpeningStatus.CLOSING_SOON, utc.evaluate(adjacent, at(DayOfWeek.MONDAY, 17, 30)))
     }
 
     @Test

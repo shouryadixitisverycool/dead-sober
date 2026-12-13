@@ -17,6 +17,13 @@ interface PoiDao {
           AND latitude BETWEEN :minLat AND :maxLat
           AND longitude BETWEEN :minLon AND :maxLon
           AND (categoryBitmask & :mask) != 0
+          AND (
+            isSeedData = 0
+            OR NOT EXISTS (
+              SELECT 1 FROM spatial_cells AS s
+              WHERE s.cellLat = pois.cellLat AND s.cellLon = pois.cellLon
+            )
+          )
         """,
     )
     fun observeInCellBounds(
@@ -53,6 +60,21 @@ interface PoiDao {
 
     @Query("SELECT COUNT(*) FROM pois WHERE isSeedData = 1")
     suspend fun countSeed(): Int
+
+    @Query(
+        """
+        SELECT * FROM pois
+        WHERE isSeedData = 0
+          AND cellLat BETWEEN :minCellLat AND :maxCellLat
+          AND cellLon BETWEEN :minCellLon AND :maxCellLon
+        """,
+    )
+    suspend fun cachedInCellSpan(
+        minCellLat: Int,
+        maxCellLat: Int,
+        minCellLon: Int,
+        maxCellLon: Int,
+    ): List<PoiEntity>
 
     @Transaction
     suspend fun runInTransaction(block: suspend () -> Unit) {
