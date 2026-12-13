@@ -8,11 +8,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -32,11 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.deadsober.core.designsystem.theme.eyebrow
 import dev.deadsober.core.designsystem.theme.readoutSmall
 import dev.deadsober.core.model.OfflineStorageStats
 import dev.deadsober.core.model.SyncProgress
+import java.text.NumberFormat
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,49 +78,73 @@ internal fun OfflinePacksSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text("Offline packs", style = MaterialTheme.typography.headlineMedium)
+                Text("Offline", style = MaterialTheme.typography.headlineMedium)
             }
             item {
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val used = Formatter.formatShortFileSize(context, stats.estimatedBytes)
-                        val budget = Formatter.formatShortFileSize(context, stats.budgetBytes)
-                        Text("$used of $budget", style = MaterialTheme.typography.titleLarge)
+                        val format = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }
+                        val used = format.format(stats.estimatedBytes / 1_000_000.0)
+                        val budget = format.format(stats.budgetBytes / 1_000_000.0)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Storage, null, Modifier.size(20.dp))
+                            Text(
+                                "$used / $budget MB",
+                                Modifier.weight(1f).semantics { contentDescription = "$used of $budget MB used" },
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Icon(Icons.Rounded.LocationOn, null, Modifier.size(18.dp))
+                            Text(
+                                NumberFormat.getIntegerInstance().format(stats.totalPois),
+                                Modifier.semantics { contentDescription = "${stats.totalPois} cached spots, ${stats.totalCells} tiles" },
+                                style = MaterialTheme.typography.readoutSmall,
+                            )
+                        }
                         LinearProgressIndicator(
                             progress = { (stats.estimatedBytes.toFloat() / stats.budgetBytes.coerceAtLeast(1)).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Text("${stats.totalPois} spots · ${stats.totalCells} tiles", style = MaterialTheme.typography.readoutSmall)
                     }
                 }
             }
             item {
-                Text(
-                    if (located) "Save the area around you" else "Choose a demo city or turn on location to save an area.",
-                    style = MaterialTheme.typography.titleMedium,
-                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (radius in listOf(5, 15, 30)) {
                         FilledTonalButton(
                             onClick = { onDownload(radius) },
                             enabled = located && !busy,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).semantics {
+                                contentDescription = "Download $radius km around you" +
+                                    if (located) "" else ". Choose a demo city or turn on location"
+                            },
                             contentPadding = PaddingValues(horizontal = 6.dp),
-                        ) { Text("$radius km") }
+                        ) {
+                            Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                            Text("$radius km", Modifier.padding(start = 4.dp))
+                        }
                     }
                 }
                 SyncStatus(progress, refreshing || downloading)
-                SettingSwitch("Update nearby spots on Wi-Fi", autoPrefetch, onPrefetch)
-            }
-            if (stats.packs.isNotEmpty()) item {
-                Text("SAVED AREAS", style = MaterialTheme.typography.eyebrow)
+                SettingSwitch(Icons.Rounded.Wifi, "Wi-Fi updates", autoPrefetch, onPrefetch, "Update nearby spots on Wi-Fi")
             }
             items(stats.packs, key = { it.id }) { pack ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(pack.name, style = MaterialTheme.typography.titleMedium)
-                        val bytes = Formatter.formatShortFileSize(context, pack.estimatedBytes)
-                        Text("${pack.radiusKm} km · ${pack.poiCount} spots · $bytes", style = MaterialTheme.typography.readoutSmall)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val bytes = Formatter.formatShortFileSize(context, pack.estimatedBytes)
+                    Row(
+                        Modifier.weight(1f).semantics(mergeDescendants = true) {
+                            contentDescription = "${pack.name}, ${pack.radiusKm} km, ${pack.poiCount} spots, $bytes"
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            pack.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(" · ${pack.radiusKm} km · ${pack.poiCount}", style = MaterialTheme.typography.readoutSmall)
                     }
                     IconButton(onClick = { onDelete(pack.id) }, enabled = !busy) {
                         Icon(Icons.Rounded.DeleteOutline, "Delete ${pack.name}, ${pack.radiusKm} km")
@@ -118,10 +152,15 @@ internal fun OfflinePacksSheet(
                 }
             }
             item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = onRefresh, enabled = located && !busy) { Text("Refresh nearby") }
-                    TextButton(onClick = { onSoftTap(); confirmClear = true }, enabled = !busy) {
-                        Text("Clear cache", color = MaterialTheme.colorScheme.error)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                    ActionPill(Icons.Rounded.Refresh, "Refresh", "Refresh nearby spots", located && !busy, onRefresh)
+                    TextButton(
+                        onClick = { onSoftTap(); confirmClear = true }, enabled = !busy,
+                        modifier = Modifier.semantics { contentDescription = "Clear offline data" },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(18.dp))
+                        Text("Clear", Modifier.padding(start = 5.dp))
                     }
                 }
             }
@@ -130,10 +169,16 @@ internal fun OfflinePacksSheet(
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = cancelClear,
-            title = { Text("Clear offline data?") },
-            text = { Text("This removes cached spots and saved areas. You'll need a connection to download them again.") },
+            title = {
+                Text(
+                    "Clear cache and packs?",
+                    Modifier.semantics {
+                        contentDescription = "Clear cached spots and saved areas? You'll need a connection to download them again."
+                    },
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { confirmClear = false; onClear() }) { Text("Clear cache") }
+                TextButton(onClick = { confirmClear = false; onClear() }) { Text("Clear") }
             },
             dismissButton = { TextButton(onClick = cancelClear) { Text("Cancel") } },
         )
@@ -145,22 +190,31 @@ private fun SyncStatus(progress: SyncProgress, busy: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when {
             progress is SyncProgress.Downloading -> {
-                Text("${progress.regionName} · ${progress.statusMessage}")
                 LinearProgressIndicator(
                     progress = { progress.progressFraction.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().semantics {
+                        contentDescription = "${progress.regionName}. ${progress.statusMessage}"
+                    },
                 )
             }
             busy -> {
-                Text("Updating spots…")
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "Updating spots" })
             }
             progress is SyncProgress.Completed -> {
-                Text(if (progress.fromCache) "${progress.poiCount} spots from cache" else "Saved ${progress.poiCount} spots.")
+                val result = if (progress.fromCache) "Cached" else "Saved"
+                Text(
+                    "$result · ${progress.poiCount}",
+                    Modifier.semantics { contentDescription = "$result ${progress.poiCount} spots" },
+                )
             }
             progress is SyncProgress.Failed -> {
-                Text(progress.reason, color = MaterialTheme.colorScheme.error)
-                if (progress.hasCachedFallback) Text("Your saved spots still work.")
+                Text(
+                    if (progress.hasCachedFallback) "Using cache" else "Sync failed",
+                    Modifier.semantics {
+                        contentDescription = progress.reason + if (progress.hasCachedFallback) ". Using saved spots" else ""
+                    },
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
     }

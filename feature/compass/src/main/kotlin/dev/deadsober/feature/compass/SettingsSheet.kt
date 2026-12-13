@@ -15,7 +15,12 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.LocationCity
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -32,7 +37,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -65,7 +72,7 @@ internal fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
-            Text("THEME", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.eyebrow)
+            Text("THEME", Modifier.padding(top = 12.dp).semantics { heading() }, style = MaterialTheme.typography.eyebrow)
             SettingSegments(ThemeMode.entries, preferences.themeMode, onTheme) { mode ->
                 when (mode) {
                     ThemeMode.SYSTEM -> "System"
@@ -75,21 +82,30 @@ internal fun SettingsSheet(
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                SettingSwitch("Dynamic color", preferences.dynamicColorEnabled, onDynamic, "Match your wallpaper.")
+                SettingSwitch(Icons.Rounded.Palette, "Dynamic color", preferences.dynamicColorEnabled, onDynamic, "Match your wallpaper")
             }
-            HorizontalDivider()
-            SettingSwitch("Mystery mode", preferences.mysteryModeDefault, onMystery, "Hide each new spot until you tap.")
-            SettingSwitch("True north", preferences.trueNorthEnabled, onTrueNorth, "Use geographic north instead of magnetic north.")
-            HorizontalDivider()
-            Text("HAPTICS", Modifier.padding(top = 14.dp).semantics { heading() }, style = MaterialTheme.typography.eyebrow)
             Text(
-                "Tap a level to try it. Sets the strength of dial ticks, lock-on snap, and proximity pulses.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "HAPTICS",
+                Modifier.padding(top = 8.dp).semantics {
+                    heading()
+                    contentDescription = "Haptics. Select a level to preview it"
+                },
+                style = MaterialTheme.typography.eyebrow,
             )
             SettingSegments(HapticIntensity.entries, preferences.hapticIntensity, onHaptics) { it.label }
             HorizontalDivider()
-            SettingSwitch("Demo mode", preferences.demoModeEnabled, onDemo, "Pick a city and turn the dial by hand.")
+            SettingSwitch(
+                Icons.Rounded.VisibilityOff, "Mystery mode", preferences.mysteryModeDefault, onMystery,
+                "Hide each new spot until you tap",
+            )
+            SettingSwitch(
+                Icons.Rounded.Explore, "True north", preferences.trueNorthEnabled, onTrueNorth,
+                "Use geographic north instead of magnetic north",
+            )
+            SettingSwitch(
+                Icons.Rounded.LocationCity, "Demo mode", preferences.demoModeEnabled, onDemo,
+                "Pick a city and turn the dial by hand",
+            )
             if (preferences.demoModeEnabled) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     cities.forEach { city ->
@@ -97,19 +113,20 @@ internal fun SettingsSheet(
                             selected = selectedCity?.id == city.id,
                             onClick = { onCity(city.id) },
                             label = { Text(city.name) },
+                            modifier = Modifier.semantics { contentDescription = "${city.name}. ${city.subtitle}" },
                         )
                     }
                 }
-                selectedCity?.let { Text(it.subtitle, style = MaterialTheme.typography.bodyMedium) }
-                    ?: Text("No demo cities available.")
             }
+            HorizontalDivider()
             Row(
                 Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onReplay).padding(vertical = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Replay, null)
-                Text("Replay onboarding", style = MaterialTheme.typography.titleMedium)
+                Text("Replay onboarding", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -139,21 +156,21 @@ private fun <T> SettingSegments(options: List<T>, selected: T, onSelect: (T) -> 
 
 @Composable
 internal fun SettingSwitch(
+    icon: ImageVector,
     label: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
-    hint: String? = null,
+    hint: String,
 ) {
     Row(
         Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange)
-            .padding(vertical = 10.dp),
+            .semantics { contentDescription = "$label. $hint" }
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.titleMedium)
-            hint?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         Switch(checked = checked, onCheckedChange = null)
     }
 }

@@ -86,7 +86,7 @@ internal fun CompassDialCanvas(
     DialArt(
         rose, needle, glow, relativeBearing != null,
         modifier.then(gesture).semantics {
-            contentDescription = "Compass"
+            contentDescription = if (simulated) "Simulated compass. Drag dial to turn." else "Compass"
             stateDescription = when {
                 relativeBearing == null -> "Heading ${heading.roundToInt() % 360} degrees"
                 aligned -> "Straight ahead"

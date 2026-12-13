@@ -1,26 +1,38 @@
 package dev.deadsober.feature.compass
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import dev.deadsober.core.designsystem.components.ExpressivePillButton
@@ -32,13 +44,6 @@ import kotlin.math.sin
 
 @Composable
 internal fun CalibrationDialog(accuracy: SensorAccuracy?, simulated: Boolean, onDismiss: () -> Unit) {
-    val colors = DeadSoberTheme.colors
-    val tint = when {
-        simulated || accuracy == null -> colors.offlineBadge
-        accuracy == SensorAccuracy.HIGH -> colors.openBadge
-        accuracy == SensorAccuracy.UNRELIABLE -> colors.closedBadge
-        else -> colors.closingSoonBadge
-    }
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Column(
@@ -46,29 +51,60 @@ internal fun CalibrationDialog(accuracy: SensorAccuracy?, simulated: Boolean, on
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("Calibrate compass", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-                FigureEight()
-                Text(
-                    when {
-                        simulated -> "Manual heading"
-                        accuracy == null -> "Checking accuracy…"
-                        accuracy == SensorAccuracy.UNRELIABLE -> "Unreliable reading"
-                        else -> "${accuracy.name.lowercase().replaceFirstChar { it.uppercase() }} accuracy"
-                    },
-                    Modifier.background(tint.copy(alpha = 0.18f), CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Text(
-                    when {
-                        simulated -> "No calibration needed. Drag the dial to turn."
-                        accuracy == SensorAccuracy.HIGH -> "You're all set. Keep your phone away from magnets as you go."
-                        else -> "Step away from metal and magnets. Move your phone in a wide figure eight, tilting it as you go."
-                    },
-                    textAlign = TextAlign.Center,
-                )
+                if (simulated) {
+                    Icon(Icons.Rounded.TouchApp, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        "Manual heading",
+                        Modifier.semantics { contentDescription = "No calibration needed. Drag the dial to turn." },
+                    )
+                } else {
+                    FigureEight()
+                    Text(
+                        "Figure 8",
+                        Modifier.semantics {
+                            contentDescription = "Calibrate compass. Move away from magnets and tilt your phone in a wide figure eight."
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    AccuracyMeter(accuracy)
+                }
                 ExpressivePillButton("Done", onDismiss, Modifier.fillMaxWidth())
             }
         }
+    }
+}
+
+@Composable
+private fun AccuracyMeter(accuracy: SensorAccuracy?) {
+    val colors = DeadSoberTheme.colors
+    val (label, strength, color) = when (accuracy) {
+        null -> Triple("Checking", 0, colors.offlineBadge)
+        SensorAccuracy.UNRELIABLE -> Triple("Unreliable", 0, colors.closedBadge)
+        SensorAccuracy.LOW -> Triple("Low", 1, colors.closedBadge)
+        SensorAccuracy.MEDIUM -> Triple("Medium", 2, colors.closingSoonBadge)
+        SensorAccuracy.HIGH -> Triple("High", 3, colors.openBadge)
+    }
+    val tint by animateColorAsState(color, label = "Accuracy")
+    Row(
+        Modifier.background(tint.copy(alpha = 0.16f), CircleShape).padding(horizontal = 14.dp, vertical = 7.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Compass accuracy"
+                stateDescription = label
+                liveRegion = LiveRegionMode.Polite
+            },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+            repeat(3) { index ->
+                val bar by animateColorAsState(
+                    if (index < strength) color else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                    label = "Accuracy bar",
+                )
+                Box(Modifier.size(4.dp, (7 + index * 4).dp).background(bar, CircleShape))
+            }
+        }
+        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 
