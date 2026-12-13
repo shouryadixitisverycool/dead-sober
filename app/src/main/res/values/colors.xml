@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches AmberProofPalette.Obsidian, the dark theme background. -->
+    <color name="trueproof_obsidian">#110F0D</color>
+    <color name="ic_launcher_background">#15110E</color>
+</resources>

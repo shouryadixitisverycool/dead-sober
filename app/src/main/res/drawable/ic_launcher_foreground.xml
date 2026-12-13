@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    TrueProof compass emblem. Everything sits within a 26dp radius of the center, inside the
+    33dp adaptive-icon safe zone, so no launcher mask clips it.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Precision ring -->
+    <path
+        android:pathData="M54,29a25,25 0,1 1,0 50a25,25 0,1 1,0 -50z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#EAE0D5" />
+
+    <!-- Intercardinal ticks -->
+    <path
+        android:pathData="M69.91,38.09L67.79,40.21M69.91,69.91L67.79,67.79M38.09,69.91L40.21,67.79M38.09,38.09L40.21,40.21"
+        android:strokeWidth="1.5"
+        android:strokeAlpha="0.55"
+        android:strokeColor="#EAE0D5"
+        android:strokeLineCap="round" />
+
+    <!-- East, south and west ticks -->
+    <path
+        android:pathData="M76.5,54L72.5,54M54,76.5L54,72.5M31.5,54L35.5,54"
+        android:strokeWidth="2"
+        android:strokeColor="#EAE0D5"
+        android:strokeLineCap="round" />
+
+    <!-- North tick -->
+    <path
+        android:pathData="M54,31.5L54,35"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FF7A3D"
+        android:strokeLineCap="round" />
+
+    <!-- South tail, lit side then shaded side -->
+    <path
+        android:fillColor="#EAE0D5"
+        android:pathData="M49,54L54,54L54,70z" />
+    <path
+        android:fillColor="#C9BCAE"
+        android:pathData="M54,54L59,54L54,70z" />
+
+    <!-- North needle, lit side then shaded side -->
+    <path
+        android:fillColor="#FF7A3D"
+        android:pathData="M54,37L49,54L54,54z" />
+    <path
+        android:fillColor="#D9602A"
+        android:pathData="M54,37L54,54L59,54z" />
+
+    <!-- Pivot -->
+    <path
+        android:fillColor="#EAE0D5"
+        android:pathData="M54,50.8a3.2,3.2 0,1 1,0 6.4a3.2,3.2 0,1 1,0 -6.4z" />
+    <path
+        android:fillColor="#15110E"
+        android:pathData="M54,52.4a1.6,1.6 0,1 1,0 3.2a1.6,1.6 0,1 1,0 -3.2z" />
+</vector>
