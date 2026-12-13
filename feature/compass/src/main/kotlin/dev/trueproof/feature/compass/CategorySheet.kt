@@ -48,6 +48,7 @@ internal fun CategorySheet(
     preferences: UserPreferences,
     spots: List<RankedPoi>,
     targetId: Long?,
+    isTargetRevealed: Boolean,
     onSelectCategory: (PoiCategory) -> Unit,
     onToggleOpen: () -> Unit,
     onSelectSpot: (Long) -> Unit,
@@ -131,8 +132,13 @@ internal fun CategorySheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(spot.poi.name, style = MaterialTheme.typography.titleMedium)
-                            OpeningStatusPill(spot.openingStatus)
+                            if (selected && !isTargetRevealed) {
+                                Text("Hidden target", style = MaterialTheme.typography.titleMedium)
+                                Text("Reveal on the compass", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                Text(spot.poi.name, style = MaterialTheme.typography.titleMedium)
+                                OpeningStatusPill(spot.openingStatus)
+                            }
                         }
                         Text(
                             DistanceFormatter.format(spot.distanceMeters, preferences.distanceUnit).compactText,

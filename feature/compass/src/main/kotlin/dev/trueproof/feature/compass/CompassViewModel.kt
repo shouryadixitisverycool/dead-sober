@@ -33,8 +33,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -60,7 +63,7 @@ class CompassViewModel(
         set(value) { mutableState.value = value }
 
     private var configured = false
-    private var active = true
+    private var active = false
     private var sensors: Job? = null
     private var query: Job? = null
     private var lastRefresh: GeoPoint? = null
@@ -132,6 +135,7 @@ class CompassViewModel(
         val granted = locationEngine.hasLocationPermission()
         if (granted == state.hasLocationPermission) return
         state = state.copy(hasLocationPermission = granted)
+        if (!granted) lastRefresh = null
         if (!state.preferences.demoModeEnabled) {
             sensors?.cancel()
             clearLocation()
@@ -142,7 +146,6 @@ class CompassViewModel(
     private fun clearLocation() {
         query?.cancel()
         refreshJob?.cancel()
-        lastRefresh = null
         guide(state.copy(location = null, queryResult = null, targetIndex = 0, isRefreshing = false))
     }
 
@@ -193,19 +196,22 @@ class CompassViewModel(
         val prefs = state.preferences
         query = runAction("Couldn't load nearby spots. Try refreshing.") {
             seed.join()
-            poiRepository.observeNearestPois(origin, prefs.selectedCategory, prefs.openNowOnly)
-                .catch { error ->
-                    if (state.queryResult == null) {
-                        state = state.copy(queryResult = PoiQueryResult(emptyList(), DataFreshness.EMPTY, false, null))
-                    }
-                    throw error
+            var receivedResult = false
+            flow {
+                emitAll(poiRepository.observeNearestPois(origin, prefs.selectedCategory, prefs.openNowOnly))
+            }.catch { error ->
+                // Until the first emission, the visible guidance belongs to the previous query.
+                if (!receivedResult && error !is CancellationException) {
+                    emit(PoiQueryResult(emptyList(), DataFreshness.EMPTY, false, null))
                 }
-                .collect { result ->
-                    // A new GPS fix can reorder the list. Keep following the same door.
-                    val locked = state.target?.poi?.id
-                    val index = result.items.indexOfFirst { it.poi.id == locked }.coerceAtLeast(0)
-                    guide(state.copy(queryResult = result, targetIndex = index))
-                }
+                throw error
+            }.collect { result ->
+                receivedResult = true
+                // A new GPS fix can reorder the list. Keep following the same door.
+                val locked = state.target?.poi?.id
+                val index = result.items.indexOfFirst { it.poi.id == locked }.coerceAtLeast(0)
+                guide(state.copy(queryResult = result, targetIndex = index))
+            }
         }
     }
 
@@ -220,13 +226,17 @@ class CompassViewModel(
 
     private fun guide(next: CompassUiState) {
         val changed = state.target?.poi?.id != next.target?.poi?.id
+        val wasAligned = !changed && state.isAligned
+        val aligned = next.target != null && next.compassReading != null &&
+            abs(next.relativeBearingDegrees) <= if (wasAligned) 12f else 8f
         val wasArrived = !changed && state.hasArrived
         val arrived = next.target?.distanceMeters?.let { it <= if (wasArrived) 45.0 else 25.0 } ?: false
-        if (next.isAligned && (changed || !state.isAligned)) hapticController.onTargetAlignedLock()
+        if (aligned && !wasAligned) hapticController.onTargetAlignedLock()
         if (arrived && !wasArrived) hapticController.onTargetArrived()
-        state = if (changed || arrived != next.hasArrived) {
+        state = if (changed || aligned != next.isAligned || arrived != next.hasArrived) {
             next.copy(
                 isTargetRevealed = if (changed) !next.preferences.mysteryModeDefault else next.isTargetRevealed,
+                isAligned = aligned,
                 hasArrived = arrived,
             )
         } else next
@@ -248,7 +258,7 @@ class CompassViewModel(
     fun toggleReveal() {
         if (state.target == null) return
         state = state.copy(isTargetRevealed = !state.isTargetRevealed)
-        hapticController.onMysteryReveal()
+        if (state.isTargetRevealed) hapticController.onMysteryReveal()
     }
 
     /** Absolute simulated heading, in degrees clockwise from north. */

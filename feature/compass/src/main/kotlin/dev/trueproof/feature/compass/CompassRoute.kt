@@ -60,6 +60,7 @@ fun CompassRoute(
     when (panel) {
         Panel.Categories -> CategorySheet(
             state.preferences, state.nearby, state.target?.poi?.id,
+            isTargetRevealed = state.isTargetRevealed,
             onSelectCategory = viewModel::selectCategory,
             onToggleOpen = viewModel::toggleOpenNowOnly,
             onSelectSpot = {
@@ -104,10 +105,15 @@ fun CompassRoute(
     }
 }
 
+internal fun directionsUri(coordinates: String, name: String): Uri {
+    // Uri.encode leaves parentheses intact, but geo: reserves them for the label.
+    val label = Uri.encode(name).replace("(", "%28").replace(")", "%29")
+    return "geo:$coordinates?q=$coordinates($label)".toUri()
+}
+
 private fun Context.openDirections(poi: Poi) {
     val coordinates = "${poi.location.latitude},${poi.location.longitude}"
-    val query = Uri.encode("$coordinates(${poi.name})")
-    val geo = Intent(Intent.ACTION_VIEW, "geo:$coordinates?q=$query".toUri())
+    val geo = Intent(Intent.ACTION_VIEW, directionsUri(coordinates, poi.name))
     if (!launchExternal(geo)) {
         val web = "https://www.google.com/maps/dir/?api=1&destination=$coordinates&travelmode=walking".toUri()
         if (!launchExternal(Intent(Intent.ACTION_VIEW, web))) {

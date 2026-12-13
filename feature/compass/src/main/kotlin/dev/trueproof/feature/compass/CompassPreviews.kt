@@ -28,6 +28,7 @@ internal fun CompassPreview(theme: ThemeMode, revealed: Boolean = false, arrived
         queryResult = PoiQueryResult(spots, DataFreshness.CACHED_FRESH, false, null),
         storageStats = OfflineStorageStats(1246, 32, 512000, 15000000, emptyList()),
         isTargetRevealed = revealed,
+        isAligned = arrived,
         hasArrived = arrived,
     )
     TrueProofTheme(theme) {

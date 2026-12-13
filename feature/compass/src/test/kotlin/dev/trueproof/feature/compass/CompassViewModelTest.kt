@@ -52,14 +52,29 @@ class CompassViewModelTest {
     private lateinit var vm: CompassViewModel
     private val state get() = vm.uiState.value
 
-    private fun scenario(block: suspend TestScope.() -> Unit) = runTest {
+    private fun scenario(active: Boolean = true, block: suspend TestScope.() -> Unit) = runTest {
         vm = CompassViewModel(compass, location, haptics, pois, packs, prefs, StandardTestDispatcher(testScheduler))
         try {
+            if (active) vm.setActive(true)
             runCurrent()
             block()
         } finally {
             vm.viewModelScope.cancel()
         }
+    }
+
+    @Test
+    fun sensorsAndNetworkWaitForFirstResume() = scenario(active = false) {
+        assertEquals(1, pois.seeds)
+        assertEquals(0, compass.readings.subscriptionCount.value)
+        assertEquals(0, location.locations.subscriptionCount.value)
+        assertTrue(pois.refreshes.isEmpty())
+        assertTrue(packs.prefetches.isEmpty())
+        vm.setActive(true)
+        runCurrent()
+        assertEquals(1, compass.readings.subscriptionCount.value)
+        assertEquals(1, location.locations.subscriptionCount.value)
+        assertEquals(1, pois.refreshes.size)
     }
 
     @Test
@@ -96,6 +111,12 @@ class CompassViewModelTest {
             vm.toggleReveal()
             assertTrue(awaitItem().isTargetRevealed)
             assertEquals(1, haptics.reveals)
+            vm.toggleReveal()
+            assertFalse(awaitItem().isTargetRevealed)
+            assertEquals(1, haptics.reveals)
+            vm.toggleReveal()
+            assertTrue(awaitItem().isTargetRevealed)
+            assertEquals(2, haptics.reveals)
             vm.selectPreviousTarget()
             val previous = awaitItem()
             assertEquals(2L, previous.target?.poi?.id)
@@ -137,19 +158,29 @@ class CompassViewModelTest {
     }
 
     @Test
-    fun alignmentTicksOnEntryAtEitherEightDegreeBoundary() = scenario {
+    fun alignmentEntersAtEightAndHoldsThroughTwelveDegrees() = scenario {
+        // Both spots are at 10 degrees.
+        compass.turn(1.9f)
+        runCurrent()
         assertFalse(state.isAligned)
-        for (degrees in listOf(2f, 8f, 12f, 18f)) {
+        for (degrees in listOf(2f, 2.1f, 1.9f, 2.1f, 358f, 18f, 18.1f, 22f)) {
             compass.turn(degrees)
             runCurrent()
             assertTrue(state.isAligned)
             assertEquals(1, haptics.locks)
         }
-        compass.turn(18.1f)
+        compass.turn(22.1f)
         runCurrent()
         assertFalse(state.isAligned)
         compass.turn(18f)
         runCurrent()
+        assertTrue(state.isAligned)
+        assertEquals(2, haptics.locks)
+        compass.turn(20f)
+        runCurrent()
+        assertTrue(state.isAligned)
+        vm.selectNextTarget()
+        assertFalse(state.isAligned)
         assertEquals(2, haptics.locks)
     }
 
@@ -184,6 +215,19 @@ class CompassViewModelTest {
         vm.selectPreviousTarget()
         assertTrue(state.hasArrived)
         assertEquals(3, haptics.arrivals)
+    }
+
+    @Test
+    fun returningFromDemoAtSameLocationReusesLiveRefreshAnchor() = scenario {
+        vm.setDemoModeEnabled(true)
+        runCurrent()
+        assertTrue(state.location?.isSimulated == true)
+        vm.setDemoModeEnabled(false)
+        runCurrent()
+        assertEquals(origin, state.location?.point)
+        assertEquals(1L, state.target?.poi?.id)
+        assertEquals(listOf(origin to false), pois.refreshes)
+        assertEquals(listOf(origin), packs.prefetches)
     }
 
     @Test
@@ -249,6 +293,27 @@ class CompassViewModelTest {
         assertTrue(state.isTargetRevealed)
         assertTrue(state.hasArrived)
         assertEquals(1, haptics.arrivals)
+    }
+
+    @Test
+    fun failedQueryAfterMoveClearsOldGuidanceAndArrival() = scenario {
+        pois.spots.value = listOf(spot(1, 10.0))
+        compass.turn(10f)
+        runCurrent()
+        vm.toggleReveal()
+        assertTrue(state.hasArrived)
+        assertTrue(state.isAligned)
+        val newOrigin = GeoPoint(0.001, 0.0)
+        pois.failingOrigin = newOrigin
+        location.move(newOrigin)
+        runCurrent()
+        assertEquals(newOrigin, state.location?.point)
+        assertEquals(DataFreshness.EMPTY, state.queryResult?.freshness)
+        assertNull(state.target)
+        assertFalse(state.hasArrived)
+        assertFalse(state.isAligned)
+        assertFalse(state.isTargetRevealed)
+        assertTrue(state.errorMessage.orEmpty().contains("nearby"))
     }
 
     @Test
@@ -422,6 +487,7 @@ private class FakePreferences : PreferencesRepository {
 
 private class FakePois : PoiRepository {
     var seeds = 0
+    var failingOrigin: GeoPoint? = null
     var pendingRefresh: CompletableDeferred<Result<Int>>? = null
     val refreshes = mutableListOf<Pair<GeoPoint, Boolean>>()
     val spots = MutableStateFlow(listOf(spot(1, 38.4), spot(2, 80.0), spot(3, 45.0, PoiCategory.COFFEE)))
@@ -434,6 +500,7 @@ private class FakePois : PoiRepository {
         radiusMeters: Double,
         limit: Int,
     ) = spots.map { all ->
+        check(origin != failingOrigin) { "Query failed" }
         val matching = all.filter { it.poi.category == category && (!openNowOnly || it.openingStatus == OpeningStatus.OPEN) }
         PoiQueryResult(matching, DataFreshness.CACHED_FRESH, false, null)
     }

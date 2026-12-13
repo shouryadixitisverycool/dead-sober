@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -70,6 +72,7 @@ import dev.trueproof.core.model.Poi
 import dev.trueproof.core.model.PoiCategory
 import dev.trueproof.core.model.RankedPoi
 import dev.trueproof.core.model.SensorAccuracy
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -98,7 +101,7 @@ fun CompassScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             val gutter = if (maxWidth < 360.dp) 12.dp else 20.dp
-            val compact = maxHeight < 660.dp
+            val compact = maxHeight < 660.dp || maxWidth < 360.dp
             // Measure real text and venue heights first. Only scroll once the dial hits its minimum.
             Layout(
                 modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth()
@@ -182,11 +185,15 @@ private fun Chrome(
     onSettings: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val count = remember(cached) {
+        if (cached == 1) "1 spot" else String.format(Locale.US, "%,d spots", cached)
+    }
     val status = when {
+        demo != null && demo.isBlank() -> "Demo"
         demo != null -> "Demo · $demo"
-        offline -> "Offline · $cached"
-        freshness == DataFreshness.LIVE -> "Live · $cached"
-        else -> "Cached · $cached"
+        offline -> "Offline · $count"
+        freshness == DataFreshness.LIVE -> "Live · $count"
+        else -> "Cached · $count"
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
@@ -210,7 +217,13 @@ private fun Chrome(
                         null, Modifier.size(18.dp),
                         tint = if (offline && demo == null) TrueProofTheme.colors.offlineBadge else colors.primary,
                     )
-                    Text(status, style = MaterialTheme.typography.readoutSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BasicText(
+                        status,
+                        style = MaterialTheme.typography.readoutSmall.copy(color = colors.onSurface),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = TextAutoSize.StepBased(11.sp, 14.sp),
+                    )
                 }
             }
         }
@@ -259,7 +272,7 @@ private fun Readout(
             label = "Distance",
         ) {
             val hero = MaterialTheme.typography.readoutHero
-            Text(it, style = if (compact) hero else hero.copy(fontSize = 68.sp, lineHeight = 72.sp))
+            Text(it, style = if (compact) hero else hero.copy(fontSize = 68.sp, lineHeight = 72.sp), maxLines = 1)
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
