@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.trueproof.core.designsystem.components.RedactedRevealBar
 import dev.trueproof.core.designsystem.components.TonalMetricCard
+import dev.trueproof.core.designsystem.theme.LocalTrueProofHaptics
 import dev.trueproof.core.designsystem.theme.eyebrow
 import dev.trueproof.core.designsystem.theme.tabular
 import dev.trueproof.core.model.DistanceUnit
@@ -60,6 +61,7 @@ internal fun OfflinePage(
     pageOffset: () -> Float,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalTrueProofHaptics.current
     OnboardingPageColumn(modifier, spacing = 16.dp) {
         PageHeader(
             eyebrow = "OFFLINE FIRST",
@@ -96,7 +98,11 @@ internal fun OfflinePage(
                 revealedTitle = "Astor Wines & Spirits",
                 revealedSubtitle = sampleSpotSubtitle(distanceUnit),
                 openingStatus = OpeningStatus.OPEN,
-                onToggleReveal = { revealed = !revealed },
+                // The bar plays nothing itself. The playground owns the toggle, so it plays the feel.
+                onToggleReveal = {
+                    revealed = !revealed
+                    if (revealed) haptics.onMysteryReveal() else haptics.onMysteryHide()
+                },
                 active = active,
             )
             SwitchRow(
@@ -151,11 +157,16 @@ private fun SwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val haptics = LocalTrueProofHaptics.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .toggleable(value = checked, role = Role.Switch) { next ->
+                // Rising on, falling off.
+                haptics.onSwitchToggle(next)
+                onCheckedChange(next)
+            }
             .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

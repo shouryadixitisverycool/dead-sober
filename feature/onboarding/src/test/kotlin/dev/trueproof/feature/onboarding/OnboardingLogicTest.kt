@@ -167,4 +167,211 @@ class OnboardingLogicTest {
         assertEquals("FT / MI", DistanceUnit.IMPERIAL.toggleLabel())
         assertEquals("M / KM", DistanceUnit.METRIC.toggleLabel())
     }
+
+    // region Dial haptics
+
+    private val clockwise = DetentProgress.startingAt(0f, 1)
+
+    @Test
+    fun `no detent while the needle stays between two steps`() {
+        assertEquals(DialHaptic.None, dialDetentBetween(31f, 44.9f))
+        assertEquals(DialHaptic.None, dialDetentBetween(44.9f, 31f))
+        assertEquals(DialHaptic.None, dialDetentBetween(20f, 20f))
+    }
+
+    @Test
+    fun `a plain 15 degree step ticks in both directions`() {
+        assertEquals(DialHaptic.Tick, dialDetentBetween(14f, 16f))
+        assertEquals(DialHaptic.Tick, dialDetentBetween(16f, 14f))
+        assertEquals(DialHaptic.Tick, dialDetentBetween(44f, 45f))
+        assertEquals(DialHaptic.Tick, dialDetentBetween(45f, 44f))
+    }
+
+    @Test
+    fun `east south and west play a cardinal detent, not a tick`() {
+        assertEquals(DialHaptic.Cardinal, dialDetentBetween(89f, 91f))
+        assertEquals(DialHaptic.Cardinal, dialDetentBetween(181f, 179f))
+        assertEquals(DialHaptic.Cardinal, dialDetentBetween(269.5f, 270.5f))
+    }
+
+    @Test
+    fun `north is its own detent in both directions and on any winding`() {
+        assertEquals(DialHaptic.North, dialDetentBetween(359f, 361f))
+        assertEquals(DialHaptic.North, dialDetentBetween(1f, -1f))
+        assertEquals(DialHaptic.North, dialDetentBetween(-1f, 1f))
+        assertEquals(DialHaptic.North, dialDetentBetween(719f, 721f))
+        assertEquals(DialHaptic.North, dialDetentBetween(-361f, -359f))
+    }
+
+    @Test
+    fun `a flick across several detents plays only the strongest`() {
+        assertEquals(DialHaptic.Tick, dialDetentBetween(10f, 50f))
+        assertEquals(DialHaptic.Cardinal, dialDetentBetween(70f, 130f))
+        assertEquals(DialHaptic.North, dialDetentBetween(300f, 400f))
+        assertEquals(DialHaptic.North, dialDetentBetween(400f, 300f))
+    }
+
+    @Test
+    fun `lock latches inside 8 degrees and lets go only past 12`() {
+        val target = HeroTargetBearing
+        assertFalse(nextLockState(locked = false, needleDegrees = 31f, targetDegrees = target))
+        assertTrue(nextLockState(locked = false, needleDegrees = 34f, targetDegrees = target))
+        assertTrue(nextLockState(locked = false, needleDegrees = 50f, targetDegrees = target))
+        assertFalse(nextLockState(locked = false, needleDegrees = 51f, targetDegrees = target))
+
+        // Inside the hysteresis band the latch keeps whatever state it had.
+        assertTrue(nextLockState(locked = true, needleDegrees = 53f, targetDegrees = target))
+        assertTrue(nextLockState(locked = true, needleDegrees = 30f, targetDegrees = target))
+        assertFalse(nextLockState(locked = false, needleDegrees = 53f, targetDegrees = target))
+
+        assertFalse(nextLockState(locked = true, needleDegrees = 54.5f, targetDegrees = target))
+        assertFalse(nextLockState(locked = true, needleDegrees = 29.5f, targetDegrees = target))
+    }
+
+    @Test
+    fun `lock wraps across north`() {
+        assertTrue(nextLockState(locked = false, needleDegrees = 355f, targetDegrees = 2f))
+        assertTrue(nextLockState(locked = true, needleDegrees = 711f, targetDegrees = 2f))
+        assertFalse(nextLockState(locked = true, needleDegrees = 349f, targetDegrees = 2f))
+    }
+
+    @Test
+    fun `entering the cone plays the lock instead of the detent it crossed`() {
+        // 29 -> 35 crosses the 30 degree detent and enters the cone at 34.
+        val frame = nextDialFrame(29f, 35f, wasLocked = false, targetDegrees = HeroTargetBearing, progress = clockwise)
+        assertTrue(frame.locked)
+        assertEquals(DialHaptic.Lock, frame.haptic)
+    }
+
+    @Test
+    fun `the dial stays quiet while locked, even across a detent`() {
+        val frame = nextDialFrame(44f, 46f, wasLocked = true, targetDegrees = HeroTargetBearing, progress = clockwise)
+        assertTrue(frame.locked)
+        assertEquals(DialHaptic.None, frame.haptic)
+        // The detent still counts as played.
+        assertEquals(3, frame.progress.mark)
+    }
+
+    @Test
+    fun `leaving the lock is silent, then detents resume`() {
+        val leave = nextDialFrame(53f, 55f, wasLocked = true, targetDegrees = HeroTargetBearing, progress = clockwise)
+        assertFalse(leave.locked)
+        assertEquals(DialHaptic.None, leave.haptic)
+
+        val tick = nextDialFrame(59f, 61f, wasLocked = false, targetDegrees = HeroTargetBearing, progress = leave.progress)
+        assertFalse(tick.locked)
+        assertEquals(DialHaptic.Tick, tick.haptic)
+    }
+
+    @Test
+    fun `a needle wobbling at the edge of the cone locks once`() {
+        var locked = false
+        var previous = 30f
+        var progress = DetentProgress.startingAt(previous, 1)
+        var locks = 0
+        for (needle in listOf(33f, 35f, 33f, 31f, 34f, 32f, 35f)) {
+            val frame = nextDialFrame(previous, needle, locked, HeroTargetBearing, progress)
+            if (frame.haptic == DialHaptic.Lock) locks++
+            locked = frame.locked
+            progress = frame.progress
+            previous = needle
+        }
+        assertEquals(1, locks)
+        assertTrue(locked)
+    }
+
+    @Test
+    fun `dial state only reports haptics while someone is steering`() {
+        val state = CompassDialState(HeroTargetBearing)
+        // Intro sweep from 0 into the cone: no steering, so silent, but the lock still latches.
+        assertEquals(DialHaptic.None, state.onNeedleFrame(20f))
+        assertEquals(DialHaptic.None, state.onNeedleFrame(42f))
+        assertTrue(state.aligned.value)
+
+        state.retarget(100f)
+        // Still inside the 12 degree release band, so crossing 45 stays quiet.
+        assertEquals(DialHaptic.None, state.onNeedleFrame(53f))
+        assertEquals(DialHaptic.None, state.onNeedleFrame(55f))
+        assertFalse(state.aligned.value)
+        assertEquals(DialHaptic.Tick, state.onNeedleFrame(61f))
+        assertEquals(DialHaptic.Cardinal, state.onNeedleFrame(92f))
+
+        state.settle()
+        assertEquals(DialHaptic.None, state.onNeedleFrame(106f))
+    }
+
+    @Test
+    fun `a tap to east plays east once through spring overshoot and rebound`() {
+        val state = CompassDialState(HeroTargetBearing)
+        state.onNeedleFrame(HeroTargetBearing)
+        state.retarget(90f)
+        // Underdamped spring: past 90, back below it, then creeping over it a second time.
+        val frames = listOf(60f, 80f, 89f, 93f, 96f, 94f, 91f, 88.5f, 89.4f, 90.3f, 90f)
+        val played = frames.map(state::onNeedleFrame).filter { it != DialHaptic.None }
+        assertEquals(listOf(DialHaptic.Tick, DialHaptic.Tick, DialHaptic.Cardinal), played)
+    }
+
+    @Test
+    fun `a new tap replays a detent the last gesture already played`() {
+        val state = CompassDialState(HeroTargetBearing)
+        state.onNeedleFrame(HeroTargetBearing)
+        state.retarget(90f)
+        listOf(70f, 93f, 88f).forEach(state::onNeedleFrame)
+
+        state.retarget(120f)
+        assertEquals(DialHaptic.Cardinal, state.onNeedleFrame(91f))
+    }
+
+    @Test
+    fun `a drag that turns back plays the detent it recrosses`() {
+        val state = CompassDialState(HeroTargetBearing)
+        state.onNeedleFrame(HeroTargetBearing)
+        state.beginDrag()
+        state.retarget(80f)
+        state.retarget(100f)
+        assertEquals(DialHaptic.Tick, state.onNeedleFrame(70f))
+        assertEquals(DialHaptic.Cardinal, state.onNeedleFrame(95f))
+
+        state.retarget(85f) // finger reverses
+        assertEquals(DialHaptic.Cardinal, state.onNeedleFrame(87f))
+    }
+
+    @Test
+    fun `counterclockwise overshoot plays each detent once`() {
+        val progress = DetentProgress.startingAt(100f, -1)
+        var p = progress
+        val played = mutableListOf<DialHaptic>()
+        var previous = 100f
+        for (needle in listOf(92f, 86f, 89f, 91f, 88f)) {
+            val step = advanceDetents(previous, needle, p)
+            if (step.haptic != DialHaptic.None) played += step.haptic
+            p = step.progress
+            previous = needle
+        }
+        assertEquals(listOf(DialHaptic.Cardinal), played)
+    }
+
+    @Test
+    fun `idle sway cannot break a lock held inside the release band`() {
+        val state = CompassDialState(HeroTargetBearing)
+        state.onNeedleFrame(HeroTargetBearing)
+        assertTrue(state.aligned.value)
+
+        state.retarget(HeroTargetBearing + 10f)
+        state.onNeedleFrame(HeroTargetBearing + 10f)
+        assertTrue(state.aligned.value)
+
+        state.settle()
+        state.onNeedleFrame(HeroTargetBearing + 10f + CompassDialState.SwayDegrees)
+        assertTrue(state.aligned.value)
+        state.onNeedleFrame(HeroTargetBearing + 10f - CompassDialState.SwayDegrees)
+        assertTrue(state.aligned.value)
+
+        // A person turning it away still breaks it.
+        state.retarget(HeroTargetBearing + 40f)
+        state.onNeedleFrame(HeroTargetBearing + 20f)
+        assertFalse(state.aligned.value)
+    }
+
+    // endregion
 }

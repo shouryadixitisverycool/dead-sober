@@ -42,9 +42,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -57,6 +55,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.trueproof.core.designsystem.theme.LocalTrueProofHaptics
 import dev.trueproof.core.designsystem.theme.ScallopedCookieShape
 import dev.trueproof.core.designsystem.theme.TrueProofMotion
 import dev.trueproof.core.designsystem.theme.rememberLoopProgress
@@ -65,8 +64,6 @@ import dev.trueproof.core.designsystem.theme.eyebrow
 import dev.trueproof.core.designsystem.theme.tabular
 import dev.trueproof.core.model.GeoMath
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
@@ -97,20 +94,74 @@ internal class CompassDialState(private val target: Float) {
     var rest by mutableFloatStateOf(target)
         private set
 
+    /**
+     * True from the moment someone drags, taps, or nudges the dial until the idle sway takes over.
+     * Haptics only play while steering, so the intro sweep and the sway stay silent.
+     */
+    var steering by mutableStateOf(false)
+        private set
+
+    private val locked = mutableStateOf(false)
+    private var lastNeedle = needle.value
+    private var detents = DetentProgress.Idle
+
+    /** Set by [beginDrag] so the drag's first aim starts a fresh [DetentProgress]. */
+    private var dragJustStarted = false
+
     val heading: Float get() = GeoMath.normalizeAngle360(needle.value)
     val wholeDegrees: State<Int> = derivedStateOf { Math.round(heading) % 360 }
-    val aligned: State<Boolean> = derivedStateOf { isAligned(needle.value, target) }
+
+    /** Locked onto the target. Latches with hysteresis, see [nextLockState]. */
+    val aligned: State<Boolean> get() = locked
 
     /** Aims at a compass angle, the short way from the current aim. Returns the new goal. */
     fun retarget(compassDegrees: Float): Float {
+        val previous = rest
         rest = nextNeedleAngle(rest, compassDegrees)
+        if (dragging && !dragJustStarted) {
+            // Mid-drag the detent mark carries over, unless the finger turned back.
+            val fingerDirection = rest.compareTo(previous).coerceIn(-1, 1)
+            if (fingerDirection != 0 && fingerDirection != detents.direction) {
+                detents = DetentProgress.startingAt(lastNeedle, fingerDirection)
+            }
+        } else {
+            startGesture()
+        }
+        dragJustStarted = false
+        steering = true
         return rest
     }
 
     /** Turns the aim by [deltaDegrees], positive is clockwise. Returns the new goal. */
     fun nudgeBy(deltaDegrees: Float): Float {
         rest += deltaDegrees
+        startGesture()
+        steering = true
         return rest
+    }
+
+    /** A tap, a nudge, or the start of a drag: every detent between here and [rest] may play again. */
+    private fun startGesture() {
+        detents = DetentProgress.startingAt(lastNeedle, rest.compareTo(lastNeedle).coerceIn(-1, 1))
+    }
+
+    /** The needle has come to rest and the idle sway is starting. */
+    fun settle() {
+        steering = false
+    }
+
+    /**
+     * Feeds the latest needle angle through the lock latch and detents. Returns the haptic to
+     * play, or [DialHaptic.None] when nobody is steering.
+     */
+    fun onNeedleFrame(value: Float): DialHaptic {
+        val frame = nextDialFrame(lastNeedle, value, locked.value, target, detents)
+        lastNeedle = value
+        detents = frame.progress
+        // Only a person can break the lock. Released inside the 8 to 12 degree band, the idle
+        // sway would otherwise carry the needle past 12 and flicker the glow on every swing.
+        locked.value = if (steering) frame.locked else locked.value || frame.locked
+        return if (steering) frame.haptic else DialHaptic.None
     }
 
     /** The two ends of the idle sway, on the same winding as [rest]. */
@@ -118,6 +169,8 @@ internal class CompassDialState(private val target: Float) {
 
     fun beginDrag() {
         dragging = true
+        dragJustStarted = true
+        steering = true
     }
 
     fun endInteraction() {
@@ -145,10 +198,12 @@ internal fun LivingCompassDial(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalTrueProofHaptics.current
 
     // Intro sweep, then idle sway. Paused while a finger is down; restarts after every interaction.
     LaunchedEffect(state.interactions, active, state.dragging) {
+        // Swiped away mid-turn: a spring still settling off-screen shouldn't tick in the hand.
+        if (!active) state.settle()
         if (!active || state.dragging) return@LaunchedEffect
         if (state.interactions == 0) {
             delay(220)
@@ -156,6 +211,7 @@ internal fun LivingCompassDial(
         } else {
             delay(1400)
         }
+        state.settle()
         while (true) {
             val (high, low) = state.swayTargets()
             state.needle.animateTo(high, tween(2600, easing = FastOutSlowInEasing))
@@ -163,20 +219,18 @@ internal fun LivingCompassDial(
         }
     }
 
-    // Ticks while dragging: a light detent every 45 degrees, a firmer one on lock-on.
-    LaunchedEffect(Unit) {
-        launch {
-            snapshotFlow { (state.heading / 45f).toInt() }
-                .distinctUntilChanged()
-                .drop(1)
-                .collect { if (state.dragging) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) }
-        }
-        snapshotFlow { state.aligned.value }
-            .distinctUntilChanged()
-            .drop(1)
-            .collect { aligned ->
-                if (aligned && state.dragging) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+    // Detents while someone turns the dial: a tick every 15 degrees, a firmer notch on E/S/W,
+    // the richest one on North, and a latch on lock-on. Runs every frame the needle moves.
+    LaunchedEffect(state, haptics) {
+        snapshotFlow { state.needle.value }.collect { value ->
+            when (state.onNeedleFrame(value)) {
+                DialHaptic.None -> Unit
+                DialHaptic.Tick -> haptics.onDialTick()
+                DialHaptic.Cardinal -> haptics.onCardinalDetent(isNorth = false)
+                DialHaptic.North -> haptics.onCardinalDetent(isNorth = true)
+                DialHaptic.Lock -> haptics.onTargetAlignedLock()
             }
+        }
     }
 
     val badgeSpin = rememberLoopProgress(active, periodMillis = 48_000)

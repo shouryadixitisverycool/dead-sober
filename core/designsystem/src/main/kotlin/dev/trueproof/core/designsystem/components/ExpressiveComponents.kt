@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.trueproof.core.designsystem.theme.LocalTrueProofHaptics
 import dev.trueproof.core.designsystem.theme.TrueProofMotion
 import dev.trueproof.core.designsystem.theme.TrueProofTheme
 import dev.trueproof.core.designsystem.theme.ensureContrast
@@ -186,6 +187,9 @@ enum class PillEmphasis { Filled, Tonal }
  * High-emphasis pill button. Pressing squeezes it slightly and squares off the corners, the
  * Material 3 Expressive press feedback. Both run in the graphics layer, so a press never
  * recomposes the button.
+ *
+ * With [enableHaptics] on, a click plays a soft tap through [LocalTrueProofHaptics]. It is off by
+ * default because most click handlers already play their own signature, and two would stack.
  */
 @Composable
 fun ExpressivePillButton(
@@ -195,8 +199,10 @@ fun ExpressivePillButton(
     enabled: Boolean = true,
     height: Dp = 56.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 28.dp),
+    enableHaptics: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val haptics = LocalTrueProofHaptics.current
     val scheme = MaterialTheme.colorScheme
     val targetContainer = when {
         !enabled -> scheme.onSurface.copy(alpha = 0.12f)
@@ -237,7 +243,10 @@ fun ExpressivePillButton(
                 indication = ripple(color = contentColor),
                 enabled = enabled,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    if (enableHaptics) haptics.onSoftTap()
+                    onClick()
+                },
             )
             .padding(contentPadding),
         contentAlignment = Alignment.Center,
@@ -267,6 +276,7 @@ fun ExpressivePillButton(
     leadingIcon: ImageVector? = null,
     trailingIcon: ImageVector? = null,
     height: Dp = 56.dp,
+    enableHaptics: Boolean = false,
 ) {
     ExpressivePillButton(
         onClick = onClick,
@@ -274,6 +284,7 @@ fun ExpressivePillButton(
         emphasis = emphasis,
         enabled = enabled,
         height = height,
+        enableHaptics = enableHaptics,
     ) {
         if (leadingIcon != null) Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(20.dp))
         Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -336,6 +347,10 @@ fun OpeningStatusPill(
  * The signature `TAP TO REVEAL` bar. Hidden, it shows censor blocks with a slow sheen running
  * across them. Tapped, the blocks collapse and the venue card springs open in their place.
  * Tapping again hides it.
+ *
+ * Plays no haptics itself. The owner of [onToggleReveal] plays `onMysteryReveal` or
+ * `onMysteryHide`, since it knows which way the toggle went (the compass does this in its
+ * view model).
  */
 @Composable
 fun RedactedRevealBar(

@@ -47,10 +47,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -65,6 +67,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.trueproof.core.designsystem.components.ExpressivePageIndicator
 import dev.trueproof.core.designsystem.components.ExpressivePillButton
+import dev.trueproof.core.designsystem.theme.LocalTrueProofHaptics
 import dev.trueproof.core.designsystem.theme.TrueProofMotion
 import dev.trueproof.core.designsystem.theme.rememberLoopProgress
 import dev.trueproof.core.designsystem.theme.TrueProofTheme
@@ -77,6 +80,7 @@ import dev.trueproof.feature.onboarding.pages.HeroPage
 import dev.trueproof.feature.onboarding.pages.LaunchPage
 import dev.trueproof.feature.onboarding.pages.OfflinePage
 import dev.trueproof.feature.onboarding.pages.PourPage
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 data class OnboardingUiState(
@@ -147,8 +151,17 @@ internal fun OnboardingContent(
     onOpenAppSettings: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
+    val haptics = LocalTrueProofHaptics.current
     val dialState = remember { CompassDialState(HeroTargetBearing) }
     val currentPage by remember { derivedStateOf { pagerState.targetPage } }
+
+    // A soft thud each time the pager comes to rest on a different page. The first value is the
+    // page we opened on, so it is dropped.
+    LaunchedEffect(pagerState, haptics) {
+        snapshotFlow { pagerState.settledPage }
+            .drop(1)
+            .collect { haptics.onPageSettle() }
+    }
 
     fun goTo(page: Int) {
         scope.launch {
@@ -236,14 +249,23 @@ internal fun OnboardingContent(
                 page = currentPage,
                 hasLocationPermission = state.hasLocationPermission,
                 locationPermanentlyDenied = state.locationPermanentlyDenied,
-                onBack = { goTo(currentPage - 1) },
-                onSkip = { goTo(OnboardingPage.LastIndex) },
+                onBack = {
+                    haptics.onSoftTap()
+                    goTo(currentPage - 1)
+                },
+                onSkip = {
+                    haptics.onSoftTap()
+                    goTo(OnboardingPage.LastIndex)
+                },
                 onPrimary = { action ->
                     when (action) {
                         PrimaryAction.Advance -> goTo(currentPage + 1)
                         PrimaryAction.RequestPermission -> onRequestLocationPermission()
                         PrimaryAction.OpenSettings -> onOpenAppSettings()
-                        PrimaryAction.FinishLive -> onFinishWithLiveLocation()
+                        PrimaryAction.FinishLive -> {
+                            haptics.onTargetAlignedLock()
+                            onFinishWithLiveLocation()
+                        }
                     }
                 },
             )
@@ -315,7 +337,12 @@ private fun OnboardingBottomBar(
                 TextButton(onClick = onSkip) { Text("Skip") }
             }
             Spacer(Modifier.weight(1f))
-            ExpressivePillButton(onClick = { onPrimary(action) }) {
+            // Next and the permission steps get the pill's soft tap. Finishing plays the lock-on
+            // latch from onPrimary, so the tap stays off there.
+            ExpressivePillButton(
+                onClick = { onPrimary(action) },
+                enableHaptics = action != PrimaryAction.FinishLive,
+            ) {
                 AnimatedContent(
                     targetState = page to action,
                     transitionSpec = {

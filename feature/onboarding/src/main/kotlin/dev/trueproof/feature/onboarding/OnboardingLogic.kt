@@ -6,6 +6,7 @@ import dev.trueproof.core.model.DistanceUnit
 import dev.trueproof.core.model.GeoMath
 import java.util.Locale
 import kotlin.math.atan2
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** The four onboarding steps, in order. */
@@ -90,9 +91,152 @@ internal fun nextNeedleAngle(currentUnbounded: Float, touchDegrees: Float): Floa
     return currentUnbounded + GeoMath.shortestAngularDeltaDegrees(current, touchDegrees)
 }
 
-internal fun isAligned(needleDegrees: Float, targetDegrees: Float, toleranceDegrees: Float = 8f): Boolean {
+internal fun isAligned(needleDegrees: Float, targetDegrees: Float, toleranceDegrees: Float = LockEnterDegrees): Boolean {
     val delta = GeoMath.shortestAngularDeltaDegrees(GeoMath.normalizeAngle360(needleDegrees), targetDegrees)
     return kotlin.math.abs(delta) <= toleranceDegrees
+}
+
+/** Spacing between dial detents, in degrees. Every sixth detent is a cardinal. */
+internal const val DialDetentDegrees = 15f
+
+/**
+ * What the hero dial plays for one needle frame. [Tick], [Cardinal], and [North] are ordered
+ * weakest to strongest, so when a frame crosses several detents the strongest one wins.
+ */
+internal enum class DialHaptic { None, Tick, Cardinal, North, Lock }
+
+/**
+ * The strongest detent the needle crossed moving from [previous] to [current], or [DialHaptic.None].
+ * Both are unbounded angles, so a needle that wound past 360 still counts each crossing once.
+ * Detents sit on every multiple of 15 degrees and the one at `k * 15` lies between steps `k - 1`
+ * and `k`, which keeps clockwise and counterclockwise crossings symmetric.
+ *
+ * A fast flick can cross several detents in one frame. Only the strongest plays: North beats
+ * E/S/W, which beat a plain tick. So a cardinal never gets a tick stacked on top of it.
+ */
+internal fun dialDetentBetween(previous: Float, current: Float): DialHaptic {
+    val from = detentStep(previous)
+    val to = detentStep(current)
+    return strongestDetent(minOf(from, to) + 1..maxOf(from, to))
+}
+
+/** Index of the 15 degree step an unbounded angle sits in. Detent `k` is the boundary at `k * 15`. */
+private fun detentStep(degrees: Float): Int = floor(degrees / DialDetentDegrees).toInt()
+
+private fun strongestDetent(boundaries: IntRange): DialHaptic {
+    var strongest = DialHaptic.None
+    for (boundary in boundaries) {
+        val detent = detentAt(boundary)
+        if (detent > strongest) strongest = detent
+        if (strongest == DialHaptic.North) break
+    }
+    return strongest
+}
+
+/**
+ * Which way the current gesture turns the dial (+1 clockwise, -1 counterclockwise, 0 not at all)
+ * and the furthest detent already played that way.
+ *
+ * The needle spring is underdamped, so after a tap it overshoots, swings back across the detent it
+ * just played, then creeps forward over it again. Only crossings in [direction] that reach past
+ * [mark] play. That hides both the rebound and the second forward pass, so each detent plays once
+ * per gesture. A new gesture, or a drag that reverses, starts a fresh one with [startingAt].
+ */
+internal data class DetentProgress(val direction: Int, val mark: Int) {
+    companion object {
+        val Idle = DetentProgress(direction = 0, mark = 0)
+
+        /** A gesture that starts with the needle at [needle] and turns it [direction] (+1 or -1). */
+        fun startingAt(needle: Float, direction: Int): DetentProgress {
+            val step = detentStep(needle)
+            // Clockwise, the next new detent is step + 1. Counterclockwise it is step itself.
+            return DetentProgress(direction, if (direction < 0) step + 1 else step)
+        }
+    }
+}
+
+/** The detent one frame played, if any, and the progress after it. */
+internal data class DetentAdvance(val haptic: DialHaptic, val progress: DetentProgress)
+
+/**
+ * Like [dialDetentBetween], but only counts detents the needle reaches for the first time in the
+ * gesture's direction. See [DetentProgress].
+ */
+internal fun advanceDetents(previous: Float, current: Float, progress: DetentProgress): DetentAdvance {
+    val from = detentStep(previous)
+    val to = detentStep(current)
+    return when {
+        progress.direction > 0 && to > from -> {
+            val crossed = maxOf(from, progress.mark) + 1..to
+            DetentAdvance(strongestDetent(crossed), progress.copy(mark = maxOf(progress.mark, to)))
+        }
+        progress.direction < 0 && to < from -> {
+            // Going down, crossing detent k means leaving step k for step k - 1.
+            val crossed = to + 1..minOf(from, progress.mark - 1)
+            DetentAdvance(strongestDetent(crossed), progress.copy(mark = minOf(progress.mark, to + 1)))
+        }
+        else -> DetentAdvance(DialHaptic.None, progress)
+    }
+}
+
+private const val DetentsPerTurn = 24 // 360 / DialDetentDegrees
+private const val DetentsPerCardinal = DetentsPerTurn / 4
+
+private fun detentAt(boundary: Int): DialHaptic {
+    val step = Math.floorMod(boundary, DetentsPerTurn)
+    return when {
+        step == 0 -> DialHaptic.North
+        step % DetentsPerCardinal == 0 -> DialHaptic.Cardinal
+        else -> DialHaptic.Tick
+    }
+}
+
+/** Lock-on opens within this many degrees of the target. */
+internal const val LockEnterDegrees = 8f
+
+/** Once locked, the needle has to drift this far off before the lock lets go. */
+internal const val LockExitDegrees = 12f
+
+/**
+ * Lock-on latch with hysteresis. It closes inside [enterDegrees] and only opens again past
+ * [exitDegrees], so a needle wobbling at the edge of the cone doesn't buzz on every frame.
+ */
+internal fun nextLockState(
+    locked: Boolean,
+    needleDegrees: Float,
+    targetDegrees: Float,
+    enterDegrees: Float = LockEnterDegrees,
+    exitDegrees: Float = LockExitDegrees,
+): Boolean = isAligned(needleDegrees, targetDegrees, if (locked) exitDegrees else enterDegrees)
+
+/** Lock state and detent progress after one needle frame, and the haptic that frame should play. */
+internal data class DialFrame(
+    val locked: Boolean,
+    val haptic: DialHaptic,
+    val progress: DetentProgress,
+)
+
+/**
+ * Runs one needle frame through the lock latch and the detents. Entering the lock plays
+ * [DialHaptic.Lock] and nothing else. While locked the dial stays quiet, so the lock reads as one
+ * clean latch and not a lock followed by stray ticks inside the cone. Detents crossed while
+ * locked still count as played, so they don't fire later on the way back out.
+ */
+internal fun nextDialFrame(
+    previousNeedle: Float,
+    needle: Float,
+    wasLocked: Boolean,
+    targetDegrees: Float,
+    progress: DetentProgress,
+): DialFrame {
+    val locked = nextLockState(wasLocked, needle, targetDegrees)
+    val detents = advanceDetents(previousNeedle, needle, progress)
+    val haptic = when {
+        locked && !wasLocked -> DialHaptic.Lock
+        locked -> DialHaptic.None
+        else -> detents.haptic
+    }
+    return DialFrame(locked, haptic, detents.progress)
 }
 
 private val Winds = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
