@@ -9,6 +9,19 @@ import androidx.compose.runtime.setValue
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import dev.deadsober.core.designsystem.theme.DeadSoberTheme
@@ -60,6 +73,71 @@ class OnboardingScreenshotTest {
     @Config(sdk = [35], qualifiers = "w320dp-h568dp-xhdpi")
     fun renderSmallPhone() = render("small")
 
+    /** 200% text on the narrowest supported phone: nothing should clip or run off screen. */
+    @Test
+    @Config(sdk = [35], qualifiers = "w320dp-h568dp-xhdpi")
+    fun renderSmallPhoneLargeFont() {
+        val base = OnboardingUiState(availableDemoCities = PreviewCities)
+        val shots = (0 until OnboardingPage.Count).map { Shot(ThemeMode.DARK, it, base, "dark_page$it") } +
+            Shot(ThemeMode.LIGHT, 3, base.copy(locationPermanentlyDenied = true), "light_page3_blocked")
+        render("small_font200", fontScale = 2f, all = shots)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w393dp-h852dp-xxhdpi")
+    fun talkBackReadsEachIconLedControlOnce() {
+        setPage(3)
+        // The demo pill announces the city once and keeps its button role and click action.
+        compose.onNodeWithContentDescription("Try demo in NYC East Village")
+            .assertHasClickAction()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        // TalkBack reads the merged tree, where the cleared label must not surface a second time.
+        compose.onAllNodesWithText("Try demo").assertCountEquals(0)
+
+        compose.runOnUiThread { pagerPage = 1 }
+        compose.mainClock.advanceTimeBy(2_400)
+        // "FT / MI" would be spelled out letter by letter, so the segment carries spoken names.
+        compose.onNodeWithContentDescription("Feet and miles").assertIsSelected()
+        compose.onNodeWithContentDescription("Meters and kilometers").assertIsNotSelected()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w393dp-h852dp-xxhdpi")
+    fun revealedVenueReadsNameAndStatusTogether() {
+        setPage(2)
+        compose.onNodeWithContentDescription("Hidden venue. Tap to reveal.").performClick()
+        compose.mainClock.advanceTimeBy(1_500)
+        // The status pill exposes text, not a content description, so the merged card keeps the
+        // venue name alongside it instead of the pill's description replacing everything.
+        compose.onNode(hasText("Astor Wines & Spirits", substring = true) and hasText("Open")).assertExists()
+    }
+
+    private var pagerPage by mutableStateOf(0)
+
+    private fun setPage(initial: Int) {
+        pagerPage = initial
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            key(pagerPage) {
+                DeadSoberTheme(themeMode = ThemeMode.DARK, dynamicColor = false) {
+                    OnboardingContent(
+                        state = OnboardingUiState(availableDemoCities = PreviewCities),
+                        pagerState = rememberPagerState(initialPage = pagerPage, pageCount = { OnboardingPage.Count }),
+                        onSelectCategory = {},
+                        onToggleMysteryMode = {},
+                        onSelectDistanceUnit = {},
+                        onTogglePreCache = {},
+                        onRequestLocationPermission = {},
+                        onSelectDemoCity = {},
+                        onFinishWithLiveLocation = {},
+                        onFinishWithDemoMode = {},
+                    )
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+    }
+
     @Test
     @Config(sdk = [35], qualifiers = "w393dp-h852dp-xxhdpi")
     fun renderMysteryRevealed() {
@@ -97,26 +175,29 @@ class OnboardingScreenshotTest {
         File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun render(prefix: String) {
-        val all = shots()
+    private fun render(prefix: String, fontScale: Float = 1f, all: List<Shot> = shots()) {
         var current by mutableStateOf(all.first())
         compose.mainClock.autoAdvance = false
         compose.setContent {
             val shot = current
+            // Same pixel density, scaled text, like raising Font size in system settings.
+            val density = Density(LocalDensity.current.density, fontScale)
             key(shot) {
-                DeadSoberTheme(themeMode = shot.theme, dynamicColor = false) {
-                    OnboardingContent(
-                        state = shot.state,
-                        pagerState = rememberPagerState(initialPage = shot.page, pageCount = { OnboardingPage.Count }),
-                        onSelectCategory = {},
-                        onToggleMysteryMode = {},
-                        onSelectDistanceUnit = {},
-                        onTogglePreCache = {},
-                        onRequestLocationPermission = {},
-                        onSelectDemoCity = {},
-                        onFinishWithLiveLocation = {},
-                        onFinishWithDemoMode = {},
-                    )
+                CompositionLocalProvider(LocalDensity provides density) {
+                    DeadSoberTheme(themeMode = shot.theme, dynamicColor = false) {
+                        OnboardingContent(
+                            state = shot.state,
+                            pagerState = rememberPagerState(initialPage = shot.page, pageCount = { OnboardingPage.Count }),
+                            onSelectCategory = {},
+                            onToggleMysteryMode = {},
+                            onSelectDistanceUnit = {},
+                            onTogglePreCache = {},
+                            onRequestLocationPermission = {},
+                            onSelectDemoCity = {},
+                            onFinishWithLiveLocation = {},
+                            onFinishWithDemoMode = {},
+                        )
+                    }
                 }
             }
         }

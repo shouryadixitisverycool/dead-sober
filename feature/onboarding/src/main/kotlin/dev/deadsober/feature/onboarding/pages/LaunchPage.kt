@@ -41,7 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.deadsober.core.designsystem.components.ExpressivePillButton
@@ -50,10 +54,10 @@ import dev.deadsober.core.designsystem.theme.CompassBadgeShape
 import dev.deadsober.core.designsystem.theme.LocalDeadSoberHaptics
 import dev.deadsober.core.designsystem.theme.DeadSoberMotion
 import dev.deadsober.core.designsystem.theme.DeadSoberTheme
-import dev.deadsober.core.designsystem.theme.eyebrow
 import dev.deadsober.core.model.DemoCity
 import dev.deadsober.feature.onboarding.OnboardingPageColumn
-import dev.deadsober.feature.onboarding.launchEyebrow
+import dev.deadsober.feature.onboarding.launchFootnote
+import dev.deadsober.feature.onboarding.launchTitle
 import dev.deadsober.feature.onboarding.parallax
 import dev.deadsober.core.designsystem.theme.rememberLoopProgress
 
@@ -77,13 +81,8 @@ internal fun LaunchPage(
             modifier = Modifier.parallax(pageOffset, depth = 0.5f),
         )
         PageHeader(
-            eyebrow = launchEyebrow(hasLocationPermission, locationPermanentlyDenied),
-            title = "Lock your bearing.",
-            body = if (locationPermanentlyDenied && !hasLocationPermission) {
-                "Location is blocked for Dead Sober. Turn it on in Settings, or borrow a demo city below."
-            } else {
-                "GPS and compass readings never leave your phone. No Play Services, no tracking, no account."
-            },
+            title = launchTitle(hasLocationPermission, locationPermanentlyDenied),
+            body = launchFootnote(hasLocationPermission, locationPermanentlyDenied),
             pageOffset = pageOffset,
             centered = true,
         )
@@ -198,18 +197,6 @@ private fun DemoCard(
             modifier = Modifier.padding(vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    "INDOORS OR JUST EXPLORING?",
-                    style = MaterialTheme.typography.eyebrow,
-                    color = MaterialTheme.colorScheme.secondary,
-                )
-                Text(
-                    "Borrow a city. The compass works the same. We just fake the GPS.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -234,34 +221,31 @@ private fun DemoCard(
                     )
                 }
             }
-            if (selected.subtitle.isNotBlank()) {
-                AnimatedContent(
-                    targetState = selected.subtitle,
-                    transitionSpec = {
-                        fadeIn(DeadSoberMotion.ExpressiveEffects()) togetherWith fadeOut(DeadSoberMotion.ExpressiveFastEffects())
-                    },
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                    label = "citySubtitle",
-                ) { subtitle ->
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            // Same latch as locking onto the hero dial's target. The pill's soft tap is off by default.
+            val launch = {
+                haptics.onTargetAlignedLock()
+                onLaunch()
             }
             Row(Modifier.padding(horizontal = 20.dp)) {
                 ExpressivePillButton(
-                    text = "Launch demo compass",
-                    // Same latch as locking onto the hero dial's target. The pill's soft tap is off by default.
-                    onClick = {
-                        haptics.onTargetAlignedLock()
-                        onLaunch()
-                    },
+                    text = "Try demo",
+                    onClick = launch,
                     emphasis = PillEmphasis.Tonal,
                     leadingIcon = Icons.Rounded.RocketLaunch,
                     height = 48.dp,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // One announcement, "Try demo in London Soho, button", instead of the
+                        // description and then the visible label again. The clear also drops the
+                        // pill's own click action further down the chain, so it is set again here.
+                        .clearAndSetSemantics {
+                            contentDescription = "Try demo in ${selected.name}"
+                            role = Role.Button
+                            onClick {
+                                launch()
+                                true
+                            }
+                        },
                 )
             }
         }

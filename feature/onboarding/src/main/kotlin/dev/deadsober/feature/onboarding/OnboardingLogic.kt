@@ -46,12 +46,12 @@ internal fun primaryActionFor(
     else -> PrimaryAction.RequestPermission
 }
 
-/** [compact] drops the tail of long labels so the pill fits next to Back on a 320dp phone. */
-internal fun primaryActionLabel(page: Int, action: PrimaryAction, compact: Boolean = false): String = when (action) {
-    PrimaryAction.RequestPermission -> if (compact) "Allow location" else "Allow location & start"
-    PrimaryAction.OpenSettings -> "Open settings"
-    PrimaryAction.FinishLive -> "Point me there"
-    PrimaryAction.Advance -> if (page == OnboardingPage.Hero.ordinal) "Show me how" else "Next"
+/** Short enough that the pill never crowds Back on a 320dp phone. */
+internal fun primaryActionLabel(action: PrimaryAction): String = when (action) {
+    PrimaryAction.RequestPermission -> "Allow location"
+    PrimaryAction.OpenSettings -> "Settings"
+    PrimaryAction.FinishLive -> "Start"
+    PrimaryAction.Advance -> "Next"
 }
 
 internal fun canGoBack(page: Int): Boolean = page > 0
@@ -65,12 +65,13 @@ internal fun canSkip(page: Int): Boolean = page < OnboardingPage.LastIndex
 internal fun resolveDemoCity(available: List<DemoCity>, selectedId: String): DemoCity? =
     available.firstOrNull { it.id == selectedId } ?: available.firstOrNull()
 
-/** Eyebrow above the Launch page headline for the current permission state. */
-internal fun launchEyebrow(hasLocationPermission: Boolean, locationPermanentlyDenied: Boolean): String = when {
-    hasLocationPermission -> "YOU'RE ALL SET"
-    locationPermanentlyDenied -> "LOCATION IS OFF"
-    else -> "LAST STEP"
-}
+/** Launch page headline. Blocked location gets its own, since the button changes to Settings. */
+internal fun launchTitle(hasLocationPermission: Boolean, locationPermanentlyDenied: Boolean): String =
+    if (locationPermanentlyDenied && !hasLocationPermission) "Location is off." else "Lock your bearing."
+
+/** The one line under the Launch headline. Only shown while the permission is still to ask for. */
+internal fun launchFootnote(hasLocationPermission: Boolean, locationPermanentlyDenied: Boolean): String? =
+    if (!hasLocationPermission && !locationPermanentlyDenied) "On-device GPS only." else null
 
 /**
  * Compass angle of a point relative to a center: 0 is straight up, increasing clockwise, in
@@ -279,4 +280,10 @@ internal fun sampleSpotSubtitle(unit: DistanceUnit): String {
 internal fun DistanceUnit.toggleLabel(): String = when (this) {
     DistanceUnit.IMPERIAL -> "FT / MI"
     DistanceUnit.METRIC -> "M / KM"
+}
+
+/** What TalkBack says for a unit toggle segment. */
+internal fun DistanceUnit.spokenLabel(): String = when (this) {
+    DistanceUnit.IMPERIAL -> "Feet and miles"
+    DistanceUnit.METRIC -> "Meters and kilometers"
 }

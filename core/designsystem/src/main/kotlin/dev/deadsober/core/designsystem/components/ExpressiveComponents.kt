@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
@@ -67,14 +68,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.deadsober.core.designsystem.theme.LocalDeadSoberHaptics
+import dev.deadsober.core.designsystem.theme.DeadSoberColors
 import dev.deadsober.core.designsystem.theme.DeadSoberMotion
 import dev.deadsober.core.designsystem.theme.DeadSoberTheme
 import dev.deadsober.core.designsystem.theme.ensureContrast
@@ -296,46 +301,85 @@ fun ExpressivePillButton(
 
 // region Opening status
 
-private data class StatusStyle(val label: String, val color: Color)
+/** How strongly the status color tints the pill behind the dot and label. */
+internal const val StatusPillTintAlpha = 0.16f
 
-@Composable
-private fun OpeningStatus.style(): StatusStyle {
-    val colors = DeadSoberTheme.colors
-    return when (this) {
-        OpeningStatus.OPEN -> StatusStyle("Open", colors.openBadge)
-        OpeningStatus.CLOSING_SOON -> StatusStyle("Closing soon", colors.closingSoonBadge)
-        OpeningStatus.CLOSED -> StatusStyle("Closed", colors.closedBadge)
-        OpeningStatus.UNKNOWN -> StatusStyle("Hours unknown", colors.offlineBadge)
-    }
+/** The status color that tints the pill. */
+internal fun OpeningStatus.pillTint(colors: DeadSoberColors): Color = when (this) {
+    OpeningStatus.OPEN -> colors.openBadge
+    OpeningStatus.CLOSING_SOON -> colors.closingSoonBadge
+    OpeningStatus.CLOSED -> colors.closedBadge
+    OpeningStatus.UNKNOWN -> colors.offlineBadge
 }
 
-/** Small status badge with a colored dot: `Open`, `Closing soon`, `Closed`, or `Hours unknown`. */
+/**
+ * The dot's color. With a label beside it the dot is decoration and keeps the status color. The
+ * unknown pill has no label, so its dot is the only thing to see and takes onSurfaceVariant,
+ * which clears 4.5:1 on the tinted pill where the slate badge color does not.
+ */
+internal fun OpeningStatus.dotColor(colors: DeadSoberColors, scheme: ColorScheme): Color =
+    if (this == OpeningStatus.UNKNOWN) scheme.onSurfaceVariant else pillTint(colors)
+
+/** Text on the pill, or null for the bare dot when hours are unknown. */
+private fun OpeningStatus.label(): String? = when (this) {
+    OpeningStatus.OPEN -> "Open"
+    OpeningStatus.CLOSING_SOON -> "Closing"
+    OpeningStatus.CLOSED -> "Closed"
+    OpeningStatus.UNKNOWN -> null
+}
+
+/** What TalkBack says, always the full phrase. */
+private fun OpeningStatus.spoken(): String = when (this) {
+    OpeningStatus.OPEN -> "Open"
+    OpeningStatus.CLOSING_SOON -> "Closing soon"
+    OpeningStatus.CLOSED -> "Closed"
+    OpeningStatus.UNKNOWN -> "Hours unknown"
+}
+
+/**
+ * Small status badge with a colored dot: `Open`, `Closing`, `Closed`, or a bare grey dot when the
+ * hours are unknown. TalkBack always gets the full phrase, e.g. "Closing soon".
+ */
 @Composable
 fun OpeningStatusPill(
     status: OpeningStatus,
     modifier: Modifier = Modifier,
 ) {
-    val style = status.style()
-    val tint by animateColorAsState(style.color, DeadSoberMotion.ExpressiveEffects(), label = "statusTint")
+    val colors = DeadSoberTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val label = status.label()
+    val spoken = status.spoken()
+    val tint by animateColorAsState(status.pillTint(colors), DeadSoberMotion.ExpressiveEffects(), label = "statusTint")
+    val dot by animateColorAsState(status.dotColor(colors, scheme), DeadSoberMotion.ExpressiveEffects(), label = "statusDot")
     Row(
         modifier = modifier
-            .background(tint.copy(alpha = 0.16f), CircleShape)
-            .padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+            // Text rather than contentDescription, so a parent that merges its children (a venue
+            // row, the revealed card) still reads its own name and distance alongside the status.
+            .clearAndSetSemantics { text = AnnotatedString(spoken) }
+            .background(tint.copy(alpha = StatusPillTintAlpha), CircleShape)
+            .padding(
+                start = 8.dp,
+                end = if (label != null) 10.dp else 8.dp,
+                top = 4.dp,
+                bottom = 4.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             Modifier
                 .size(7.dp)
-                .background(tint, CircleShape),
+                .background(dot, CircleShape),
         )
         // The dot carries the status color. The label stays onSurface so it clears 4.5:1 on any palette.
-        Text(
-            text = style.label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
+        if (label != null) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
     }
 }
 

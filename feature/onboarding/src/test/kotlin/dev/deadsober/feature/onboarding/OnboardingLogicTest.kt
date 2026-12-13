@@ -32,12 +32,10 @@ class OnboardingLogicTest {
     }
 
     @Test
-    fun `labels match the action and shrink on narrow phones`() {
-        assertEquals("Show me how", primaryActionLabel(0, PrimaryAction.Advance))
-        assertEquals("Next", primaryActionLabel(1, PrimaryAction.Advance))
-        assertEquals("Allow location & start", primaryActionLabel(3, PrimaryAction.RequestPermission))
-        assertEquals("Allow location", primaryActionLabel(3, PrimaryAction.RequestPermission, compact = true))
-        assertEquals("Point me there", primaryActionLabel(3, PrimaryAction.FinishLive, compact = true))
+    fun `primary labels stay short`() {
+        assertEquals("Next", primaryActionLabel(PrimaryAction.Advance))
+        assertEquals("Allow location", primaryActionLabel(PrimaryAction.RequestPermission))
+        assertEquals("Start", primaryActionLabel(PrimaryAction.FinishLive))
     }
 
     @Test
@@ -57,15 +55,25 @@ class OnboardingLogicTest {
         assertEquals(PrimaryAction.FinishLive, primaryActionFor(last, hasLocationPermission = true, locationPermanentlyDenied = true))
         // Earlier pages are unaffected.
         assertEquals(PrimaryAction.Advance, primaryActionFor(1, hasLocationPermission = false, locationPermanentlyDenied = true))
-        assertEquals("Open settings", primaryActionLabel(last, PrimaryAction.OpenSettings))
-        assertEquals("Open settings", primaryActionLabel(last, PrimaryAction.OpenSettings, compact = true))
+        assertEquals("Settings", primaryActionLabel(PrimaryAction.OpenSettings))
     }
 
     @Test
-    fun `launch eyebrow follows permission state`() {
-        assertEquals("LAST STEP", launchEyebrow(hasLocationPermission = false, locationPermanentlyDenied = false))
-        assertEquals("LOCATION IS OFF", launchEyebrow(hasLocationPermission = false, locationPermanentlyDenied = true))
-        assertEquals("YOU'RE ALL SET", launchEyebrow(hasLocationPermission = true, locationPermanentlyDenied = true))
+    fun `launch headline and footnote follow permission state`() {
+        assertEquals("Lock your bearing.", launchTitle(hasLocationPermission = false, locationPermanentlyDenied = false))
+        assertEquals("Location is off.", launchTitle(hasLocationPermission = false, locationPermanentlyDenied = true))
+        // A grant beats a stale denied flag.
+        assertEquals("Lock your bearing.", launchTitle(hasLocationPermission = true, locationPermanentlyDenied = true))
+
+        assertEquals("On-device GPS only.", launchFootnote(hasLocationPermission = false, locationPermanentlyDenied = false))
+        assertNull(launchFootnote(hasLocationPermission = false, locationPermanentlyDenied = true))
+        assertNull(launchFootnote(hasLocationPermission = true, locationPermanentlyDenied = false))
+    }
+
+    @Test
+    fun `unit toggle has spoken names for TalkBack`() {
+        assertEquals("Feet and miles", DistanceUnit.IMPERIAL.spokenLabel())
+        assertEquals("Meters and kilometers", DistanceUnit.METRIC.spokenLabel())
     }
 
     @Test

@@ -9,10 +9,13 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,25 +42,26 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.deadsober.core.designsystem.components.visual
 import dev.deadsober.core.designsystem.theme.LocalDeadSoberHaptics
 import dev.deadsober.core.designsystem.theme.DeadSoberMotion
 import dev.deadsober.core.designsystem.theme.DeadSoberPolygons
 import dev.deadsober.core.designsystem.theme.addTo
-import dev.deadsober.core.designsystem.theme.eyebrow
-import dev.deadsober.core.designsystem.theme.tabular
-import dev.deadsober.core.model.DistanceFormatter
 import dev.deadsober.core.model.DistanceUnit
 import dev.deadsober.core.model.PoiCategory
 import dev.deadsober.feature.onboarding.OnboardingPageColumn
-import dev.deadsober.feature.onboarding.SampleSpotMeters
 import dev.deadsober.feature.onboarding.parallax
+import dev.deadsober.feature.onboarding.spokenLabel
 import dev.deadsober.feature.onboarding.toggleLabel
 
 @Composable
@@ -70,12 +74,7 @@ internal fun PourPage(
     modifier: Modifier = Modifier,
 ) {
     OnboardingPageColumn(modifier, spacing = 20.dp) {
-        PageHeader(
-            eyebrow = "YOUR TARGET",
-            title = "Pick your first pour.",
-            body = "Liquor is the default. You can switch from the compass any time.",
-            pageOffset = pageOffset,
-        )
+        PageHeader(title = "Pick your pour.", pageOffset = pageOffset)
         CategoryGrid(
             selected = selectedCategory,
             onSelect = onSelectCategory,
@@ -96,26 +95,33 @@ private fun CategoryGrid(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalDeadSoberHaptics.current
-    val rows = remember { PoiCategory.entries.chunked(2) }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { category ->
-                    CategoryCard(
-                        category = category,
-                        selected = category == selected,
-                        onClick = {
-                            // Like the unit toggle, re-tapping the current pick stays silent.
-                            if (category != selected) haptics.onCategorySelect()
-                            onSelect(category)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Two columns need about 230dp of width per unit of font scale. Below that (a 320dp phone
+        // at 130% text, or most phones at 200%) names can't fit side by side, so stack them.
+        val columns = if (maxWidth / fontScale >= 230.dp) 2 else 1
+        val rows = remember(columns) { PoiCategory.entries.chunked(columns) }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            rows.forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { category ->
+                        CategoryCard(
+                            category = category,
+                            selected = category == selected,
+                            onClick = {
+                                // Like the unit toggle, re-tapping the current pick stays silent.
+                                if (category != selected) haptics.onCategorySelect()
+                                onSelect(category)
+                            },
+                            singleColumn = columns == 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -132,6 +138,7 @@ private fun CategoryCard(
     category: PoiCategory,
     selected: Boolean,
     onClick: () -> Unit,
+    singleColumn: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -203,8 +210,8 @@ private fun CategoryCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 14.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.Top) {
                 Box(
@@ -252,21 +259,21 @@ private fun CategoryCard(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = category.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = visual.vibe,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = content.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            // Side by side, the name shrinks a step or two rather than wrap, so paired cards stay the
+            // same height. Stacked (large text), it can take a second line instead.
+            val nameStyle = MaterialTheme.typography.titleMedium
+            BasicText(
+                text = category.displayName,
+                style = nameStyle,
+                color = { content },
+                maxLines = if (singleColumn) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 12.sp,
+                    maxFontSize = nameStyle.fontSize,
+                    stepSize = 0.5.sp,
+                ),
+            )
         }
     }
 }
@@ -278,35 +285,28 @@ private fun UnitToggle(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalDeadSoberHaptics.current
-    val example = DistanceFormatter.format(SampleSpotMeters, unit)
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "DISTANCES IN",
-                style = MaterialTheme.typography.eyebrow,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "Nearest pour: ${example.valueText} ${example.unitLabel}",
-                style = MaterialTheme.typography.labelLarge.tabular(),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(48.dp)) {
-            val options = DistanceUnit.entries
-            options.forEachIndexed { index, option ->
-                SegmentedButton(
-                    selected = option == unit,
-                    onClick = {
-                        // Tapping the segment that's already on changes nothing, so it stays silent.
-                        if (option != unit) haptics.onUnitToggle()
-                        onSelect(option)
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                ) {
-                    Text(option.toggleLabel(), style = MaterialTheme.typography.labelLarge)
-                }
+    val options = DistanceUnit.entries
+    SingleChoiceSegmentedButtonRow(
+        modifier
+            .fillMaxWidth()
+            .height(48.dp),
+    ) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = option == unit,
+                onClick = {
+                    // Tapping the segment that's already on changes nothing, so it stays silent.
+                    if (option != unit) haptics.onUnitToggle()
+                    onSelect(option)
+                },
+                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+            ) {
+                // "FT / MI" reads as letters to TalkBack, so it gets the spoken unit names instead.
+                Text(
+                    option.toggleLabel(),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clearAndSetSemantics { contentDescription = option.spokenLabel() },
+                )
             }
         }
     }

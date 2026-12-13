@@ -10,7 +10,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.stateDescription
@@ -60,7 +61,6 @@ import dev.deadsober.core.designsystem.theme.ScallopedCookieShape
 import dev.deadsober.core.designsystem.theme.DeadSoberMotion
 import dev.deadsober.core.designsystem.theme.rememberLoopProgress
 import dev.deadsober.core.designsystem.theme.DeadSoberTheme
-import dev.deadsober.core.designsystem.theme.eyebrow
 import dev.deadsober.core.designsystem.theme.tabular
 import dev.deadsober.core.model.GeoMath
 import kotlinx.coroutines.delay
@@ -241,6 +241,12 @@ internal fun LivingCompassDial(
         label = "alignedGlow",
     )
     val badgeColor = MaterialTheme.colorScheme.primaryContainer
+    val hint by animateFloatAsState(
+        targetValue = if (state.interactions == 0 && !state.dragging) 1f else 0f,
+        animationSpec = DeadSoberMotion.ExpressiveEffects(),
+        label = "dragHint",
+    )
+    val hintColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     // Every source of movement ends here, so there is only ever one live goal for the spring.
     fun springTo(goal: Float) {
@@ -302,8 +308,68 @@ internal fun LivingCompassDial(
                 .fillMaxSize()
                 .padding(dialSize * 0.1f),
         )
+        DragHintArcs(
+            color = hintColor,
+            alpha = {
+                // Breathes between 70% and 100%, which keeps the arrows at 3:1 or better on every
+                // palette, then fades out for good after the first touch. Once faded, the spin clock
+                // is never read, so the layer stops redrawing every frame.
+                if (hint <= 0.01f) {
+                    0f
+                } else {
+                    hint * (0.85f + 0.15f * sin(badgeSpin.value * 2f * PI.toFloat() * 12f))
+                }
+            },
+            modifier = Modifier.matchParentSize(),
+        )
         DialSemantics(state = state, onNudge = ::nudge, modifier = Modifier.matchParentSize())
     }
+}
+
+/**
+ * Two clockwise arrows hugging the upper-left and lower-right of the dial, the usual "rotate"
+ * symbol. They stand in for a "drag the needle" caption. Drawn outside the bounds, in the margin
+ * the hero page leaves around the dial, and skipped entirely once [alpha] reaches zero.
+ */
+@Composable
+private fun DragHintArcs(color: Color, alpha: () -> Float, modifier: Modifier) {
+    Spacer(
+        modifier.drawWithCache {
+            val gap = 14.dp.toPx()
+            val radius = size.minDimension / 2f + gap
+            val c = Offset(size.width / 2f, size.height / 2f)
+            val half = 20f
+            val head = 6.dp.toPx()
+            val stroke = Stroke(2.dp.toPx(), cap = StrokeCap.Round)
+            fun point(deg: Float, r: Float = radius): Offset {
+                val rad = deg * PI.toFloat() / 180f
+                return Offset(c.x + r * cos(rad), c.y + r * sin(rad))
+            }
+            // Arrowhead at the clockwise end of an arc, pointing along it.
+            fun arrow(path: Path, deg: Float) {
+                val tip = point(deg)
+                val back = deg - (head / radius) * 180f / PI.toFloat() * 1.1f
+                val outer = point(back, radius + head * 0.7f)
+                val inner = point(back, radius - head * 0.7f)
+                path.moveTo(outer.x, outer.y)
+                path.lineTo(tip.x, tip.y)
+                path.lineTo(inner.x, inner.y)
+            }
+            val path = Path()
+            // Screen angles, clockwise from 3 o'clock: 225 is upper-left, 45 is lower-right. Both clear
+            // the target, which sits up and to the right.
+            val rect = Rect(c, radius)
+            for (center in floatArrayOf(225f, 45f)) {
+                path.arcTo(rect, center - half, half * 2f, forceMoveTo = true)
+                arrow(path, center + half)
+            }
+            onDrawBehind {
+                val a = alpha()
+                if (a <= 0.01f) return@onDrawBehind
+                drawPath(path, color.copy(alpha = a.coerceIn(0f, 1f)), style = stroke)
+            }
+        },
+    )
 }
 
 /**
@@ -448,7 +514,10 @@ private fun DialFace(state: CompassDialState, glow: () -> Float, modifier: Modif
     )
 }
 
-/** Live heading under the dial. Recomposes only when the whole-degree value changes. */
+/**
+ * Live heading under the dial. Recomposes only when the whole-degree value changes. The cardinal
+ * turns emerald on lock-on, alongside the dial's glow and the latch haptic, so no caption is needed.
+ */
 @Composable
 internal fun DialReadout(state: CompassDialState, modifier: Modifier = Modifier) {
     val degrees by state.wholeDegrees
@@ -458,24 +527,22 @@ internal fun DialReadout(state: CompassDialState, modifier: Modifier = Modifier)
         animationSpec = DeadSoberMotion.ExpressiveEffects(),
         label = "readoutAccent",
     )
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = formatHeading(degrees.toFloat()),
-                style = MaterialTheme.typography.headlineLarge.tabular(),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = cardinalFor(degrees.toFloat()),
-                style = MaterialTheme.typography.titleMedium.tabular(),
-                color = accent,
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-        }
+    // The dial already speaks the heading, so the readout stays out of TalkBack.
+    Row(
+        modifier.clearAndSetSemantics {},
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Text(
-            text = if (aligned) "LOCKED ON. WALK THAT WAY." else "DRAG THE NEEDLE",
-            style = MaterialTheme.typography.eyebrow,
+            text = formatHeading(degrees.toFloat()),
+            style = MaterialTheme.typography.headlineLarge.tabular(),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = cardinalFor(degrees.toFloat()),
+            style = MaterialTheme.typography.titleMedium.tabular(),
             color = accent,
+            modifier = Modifier.padding(bottom = 4.dp),
         )
     }
 }
