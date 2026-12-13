@@ -4,7 +4,7 @@ A Material 3 Expressive Android compass that points straight to the nearest liqu
 
 It started with a late-night street photo of a phone pointing down a dark sidewalk with nothing on screen except a glowing needle, `126ft`, and a redacted `TAP TO REVEAL` bar. TrueProof takes that joke completely seriously and wraps a fast, offline-first navigation engine around it.
 
-## Look inside
+## Screenshots
 
 ### The compass
 
@@ -20,7 +20,7 @@ Drag the living compass dial on page one, pick your default quest and distance u
 
 ## Why it feels fast (and works in airplane mode)
 
-- **Compact spatial tiles.** Places live in Room quantized into 0.05-degree (~5.5 km) grid cells with category bitmasks. Each spot takes roughly 80 bytes, and LRU eviction keeps cached data under a strict user-configurable cap (15 MB default) while prioritizing user-downloaded region packs.
+- **Compact spatial tiles.** Places live in Room quantized into 0.05-degree (~5.5 km) grid cells with category bitmasks. Each spot takes about 96 bytes of fixed row overhead plus venue text, and LRU eviction keeps cached data under a strict user-configurable cap (15 MB default, 25 MB hard cap) while keeping user-downloaded region packs ahead of loose cells.
 - **4.8 KB starter atlas.** A gzipped seed atlas of 144 curated venues across 6 demo cities (NYC East Village, London Soho, Tokyo Shibuya, San Francisco Mission, Chicago West Loop, Austin 6th Street) lets you try the full compass immediately indoors or with no network. Once real Overpass data covers a cell, seed rows step aside automatically.
 - **No API keys, no Play Services.** Regional 5 km, 15 km, and 30 km offline packs pull straight from OpenStreetMap Overpass mirrors (`overpass-api.de`, `overpass.kumi.systems`, `maps.mail.ru`) with automatic failover and response size guards. Location runs on Android's native `LocationManager`, so TrueProof runs cleanly on stock Android, GrapheneOS, and de-Googled builds.
 - **Offline opening hours.** A pure-Kotlin OSM `opening_hours` evaluator handles `24/7`, weekday overrides, overnight spans past midnight, merged contiguous windows, 45-minute closing-soon badges, and per-city demo timezones without touching the network.
@@ -50,7 +50,7 @@ core/
   designsystem/       Material 3 Expressive palettes, WCAG contrast checks, shapes, motion, shared UI
 feature/
   onboarding/         4-step interactive onboarding pager with drag-to-spin hero dial
-  compass/            Zero-allocation Canvas dial, mystery reveal bar, category/offline/settings sheets
+  compass/            Cached Canvas dial, mystery reveal bar, category/offline/settings sheets
 ```
 
 ## Building and testing
