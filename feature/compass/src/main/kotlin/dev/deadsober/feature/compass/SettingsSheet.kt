@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -134,21 +135,24 @@ internal fun SettingsSheet(
 
 @Composable
 private fun <T> SettingSegments(options: List<T>, selected: T, onSelect: (T) -> Unit, label: (T) -> String) {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, option ->
-            SegmentedButton(
-                selected = option == selected,
-                onClick = { onSelect(option) },
-                shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                contentPadding = PaddingValues(horizontal = 3.dp),
-                icon = {},
-            ) {
-                BasicText(
-                    text = label(option),
-                    maxLines = 1,
-                    style = MaterialTheme.typography.labelLarge.copy(color = LocalContentColor.current),
-                    autoSize = TextAutoSize.StepBased(9.sp, 14.sp),
-                )
+    val columns = if (LocalDensity.current.fontScale >= 1.35f) 2 else 4
+    options.chunked(columns).forEach { row ->
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            row.forEachIndexed { index, option ->
+                SegmentedButton(
+                    selected = option == selected,
+                    onClick = { onSelect(option) },
+                    shape = SegmentedButtonDefaults.itemShape(index, row.size),
+                    contentPadding = PaddingValues(horizontal = 3.dp),
+                    icon = {},
+                ) {
+                    BasicText(
+                        text = label(option),
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelLarge.copy(color = LocalContentColor.current),
+                        autoSize = TextAutoSize.StepBased(9.sp, 14.sp),
+                    )
+                }
             }
         }
     }

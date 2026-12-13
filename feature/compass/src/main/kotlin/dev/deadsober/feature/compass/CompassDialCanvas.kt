@@ -2,16 +2,27 @@ package dev.deadsober.feature.compass
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -26,6 +37,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -69,6 +81,7 @@ internal fun CompassDialCanvas(
     val glow = animateFloatAsState(if (aligned) 1f else 0f, DeadSoberMotion.ExpressiveEffects(), label = "Lock")
     val currentHeading by rememberUpdatedState(heading)
     val turn by rememberUpdatedState(onHeading)
+    var showCue by remember(simulated) { mutableStateOf(simulated) }
     val gesture = if (!simulated) Modifier else Modifier.pointerInput(Unit) {
         var aim = 0f
         detectDragGestures(onDragStart = { aim = currentHeading }) { change, delta ->
@@ -77,14 +90,14 @@ internal fun CompassDialCanvas(
             val before = now - delta
             // Ignore the hub: a few pixels there can otherwise turn the dial by half a revolution.
             if (now.getDistance() > size.width * 0.08f && before.getDistance() > size.width * 0.08f) {
+                showCue = false
                 val radians = atan2(now.y, now.x) - atan2(before.y, before.x)
                 aim = GeoMath.normalizeAngle360(aim - radians * (180f / PI.toFloat()))
                 turn(aim)
             }
         }
     }
-    DialArt(
-        rose, needle, glow, relativeBearing != null,
+    Box(
         modifier.then(gesture).semantics {
             contentDescription = if (simulated) "Simulated compass. Drag dial to turn." else "Compass"
             stateDescription = when {
@@ -98,7 +111,18 @@ internal fun CompassDialCanvas(
                 CustomAccessibilityAction("Turn right") { turn(currentHeading + 15f); true },
             )
         },
-    )
+    ) {
+        DialArt(rose, needle, glow, relativeBearing != null, Modifier.matchParentSize())
+        AnimatedVisibility(
+            visible = showCue, exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp),
+        ) {
+            Icon(
+                Icons.AutoMirrored.Rounded.RotateRight, null, Modifier.fillMaxSize(0.13f).testTag("dialDragCue"),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            )
+        }
+    }
 }
 
 @Composable

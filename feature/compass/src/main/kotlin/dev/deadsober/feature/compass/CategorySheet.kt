@@ -1,6 +1,7 @@
 package dev.deadsober.feature.compass
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -138,7 +143,7 @@ internal fun CategorySheet(
                     selected = selected,
                     onClick = { onSelectSpot(spot.poi.id) },
                     modifier = Modifier.semantics {
-                        stateDescription = if (locked) "Hidden target. Reveal on the compass" else status
+                        stateDescription = if (locked) "Reveal on the compass" else status
                     },
                     shape = MaterialTheme.shapes.medium,
                     color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
@@ -148,7 +153,7 @@ internal fun CategorySheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (!locked) Box(Modifier.size(8.dp).background(tint, CircleShape))
+                        if (!locked) OpeningMark(spot.openingStatus, tint)
                         Text(
                             if (locked) "Hidden" else spot.poi.name,
                             Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
@@ -160,6 +165,23 @@ internal fun CategorySheet(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpeningMark(status: OpeningStatus, tint: Color) {
+    Canvas(Modifier.size(12.dp)) {
+        when (status) {
+            OpeningStatus.OPEN -> drawCircle(tint, 5.dp.toPx())
+            OpeningStatus.CLOSING_SOON -> drawCircle(tint, 4.dp.toPx(), style = Stroke(2.dp.toPx()))
+            OpeningStatus.CLOSED -> drawLine(
+                tint, Offset(2.dp.toPx(), center.y), Offset(size.width - 2.dp.toPx(), center.y),
+                strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round,
+            )
+            OpeningStatus.UNKNOWN -> repeat(3) { index ->
+                drawCircle(tint, 1.25.dp.toPx(), Offset((2 + index * 4).dp.toPx(), center.y))
             }
         }
     }

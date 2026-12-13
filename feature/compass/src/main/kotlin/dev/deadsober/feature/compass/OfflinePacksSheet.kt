@@ -39,14 +39,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.deadsober.core.designsystem.theme.readoutSmall
 import dev.deadsober.core.model.OfflineStorageStats
 import dev.deadsober.core.model.SyncProgress
 import java.text.NumberFormat
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,26 +85,28 @@ internal fun OfflinePacksSheet(
             item {
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val format = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }
+                        val format = NumberFormat.getNumberInstance(Locale.US).apply { maximumFractionDigits = 1 }
                         val used = format.format(stats.estimatedBytes / 1_000_000.0)
                         val budget = format.format(stats.budgetBytes / 1_000_000.0)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(Icons.Rounded.Storage, null, Modifier.size(20.dp))
-                            Text(
-                                "$used / $budget MB",
-                                Modifier.weight(1f).semantics { contentDescription = "$used of $budget MB used" },
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Icon(Icons.Rounded.LocationOn, null, Modifier.size(18.dp))
-                            Text(
-                                NumberFormat.getIntegerInstance().format(stats.totalPois),
-                                Modifier.semantics { contentDescription = "${stats.totalPois} cached spots, ${stats.totalCells} tiles" },
-                                style = MaterialTheme.typography.readoutSmall,
-                            )
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Storage, null, Modifier.size(20.dp))
+                                Text(
+                                    "$used / $budget MB",
+                                    Modifier.padding(start = 6.dp).semantics { contentDescription = "$used of $budget MB used" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.LocationOn, null, Modifier.size(18.dp))
+                                Text(
+                                    NumberFormat.getIntegerInstance(Locale.US).format(stats.totalPois),
+                                    Modifier.padding(start = 6.dp).semantics {
+                                        contentDescription = "${stats.totalPois} cached spots, ${stats.totalCells} tiles"
+                                    },
+                                    style = MaterialTheme.typography.readoutSmall,
+                                )
+                            }
                         }
                         LinearProgressIndicator(
                             progress = { (stats.estimatedBytes.toFloat() / stats.budgetBytes.coerceAtLeast(1)).coerceIn(0f, 1f) },
@@ -121,10 +125,15 @@ internal fun OfflinePacksSheet(
                                 contentDescription = "Download $radius km around you" +
                                     if (located) "" else ". Choose a demo city or turn on location"
                             },
-                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
                         ) {
-                            Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
-                            Text("$radius km", Modifier.padding(start = 4.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                                Text("$radius km")
+                            }
                         }
                     }
                 }
@@ -134,17 +143,16 @@ internal fun OfflinePacksSheet(
             items(stats.packs, key = { it.id }) { pack ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     val bytes = Formatter.formatShortFileSize(context, pack.estimatedBytes)
-                    Row(
+                    Column(
                         Modifier.weight(1f).semantics(mergeDescendants = true) {
                             contentDescription = "${pack.name}, ${pack.radiusKm} km, ${pack.poiCount} spots, $bytes"
                         },
-                        verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Text(pack.name, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            pack.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            "${pack.radiusKm} km · ${pack.poiCount}",
+                            style = MaterialTheme.typography.readoutSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(" · ${pack.radiusKm} km · ${pack.poiCount}", style = MaterialTheme.typography.readoutSmall)
                     }
                     IconButton(onClick = { onDelete(pack.id) }, enabled = !busy) {
                         Icon(Icons.Rounded.DeleteOutline, "Delete ${pack.name}, ${pack.radiusKm} km")
@@ -169,14 +177,8 @@ internal fun OfflinePacksSheet(
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = cancelClear,
-            title = {
-                Text(
-                    "Clear cache and packs?",
-                    Modifier.semantics {
-                        contentDescription = "Clear cached spots and saved areas? You'll need a connection to download them again."
-                    },
-                )
-            },
+            title = { Text("Clear cache and packs?") },
+            text = { Text("Re-downloading needs a connection.") },
             confirmButton = {
                 TextButton(onClick = { confirmClear = false; onClear() }) { Text("Clear") }
             },
@@ -187,7 +189,7 @@ internal fun OfflinePacksSheet(
 
 @Composable
 private fun SyncStatus(progress: SyncProgress, busy: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
         when {
             progress is SyncProgress.Downloading -> {
                 LinearProgressIndicator(
@@ -209,11 +211,12 @@ private fun SyncStatus(progress: SyncProgress, busy: Boolean) {
             }
             progress is SyncProgress.Failed -> {
                 Text(
-                    if (progress.hasCachedFallback) "Using cache" else "Sync failed",
-                    Modifier.semantics {
-                        contentDescription = progress.reason + if (progress.hasCachedFallback) ". Using saved spots" else ""
+                    if (progress.hasCachedFallback) "${progress.reason} · Using cache" else progress.reason,
+                    color = if (progress.hasCachedFallback) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.error
                     },
-                    color = MaterialTheme.colorScheme.error,
                 )
             }
         }

@@ -29,7 +29,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -58,11 +60,16 @@ internal fun CalibrationDialog(accuracy: SensorAccuracy?, simulated: Boolean, on
                         Modifier.semantics { contentDescription = "No calibration needed. Drag the dial to turn." },
                     )
                 } else {
+                    Text("Calibrate", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                     FigureEight()
                     Text(
                         "Figure 8",
-                        Modifier.semantics {
-                            contentDescription = "Calibrate compass. Move away from magnets and tilt your phone in a wide figure eight."
+                        Modifier.clearAndSetSemantics {
+                            contentDescription = if (accuracy == SensorAccuracy.HIGH) {
+                                "You're all set"
+                            } else {
+                                "Move away from magnets and tilt your phone in a wide figure eight."
+                            }
                         },
                         style = MaterialTheme.typography.labelMedium,
                     )
@@ -87,7 +94,7 @@ private fun AccuracyMeter(accuracy: SensorAccuracy?) {
     val tint by animateColorAsState(color, label = "Accuracy")
     Row(
         Modifier.background(tint.copy(alpha = 0.16f), CircleShape).padding(horizontal = 14.dp, vertical = 7.dp)
-            .semantics(mergeDescendants = true) {
+            .clearAndSetSemantics {
                 contentDescription = "Compass accuracy"
                 stateDescription = label
                 liveRegion = LiveRegionMode.Polite

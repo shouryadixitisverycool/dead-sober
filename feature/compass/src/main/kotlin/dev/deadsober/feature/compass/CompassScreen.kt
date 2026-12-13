@@ -63,7 +63,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -355,7 +354,7 @@ private fun Venue(
         RedactedRevealBar(revealed, target.poi.name, target.poi.address, target.openingStatus, onReveal)
         if (revealed) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
-                ActionPill(Icons.Rounded.Directions, "Maps", "Get directions") { onDirections(target.poi) }
+                ActionPill(Icons.Rounded.Directions, "Maps", "Directions in Maps") { onDirections(target.poi) }
                 if (hasNext) ActionPill(Icons.Rounded.SkipNext, "Next", "Next spot", onClick = onNext)
                 ActionPill(Icons.Rounded.Share, "Share", "Share spot") { onShare(target.poi) }
             }
@@ -394,7 +393,7 @@ private fun NoTarget(
         !demo && !state.hasLocationPermission ->
             EmptySpot(Icons.Rounded.LocationOff, "Location off", "Allow", "Allow location access", onPermission)
         demo && state.location == null ->
-            EmptySpot(Icons.Rounded.LocationCity, "No demo city", "Settings", "Choose a demo city", onSettings)
+            EmptySpot(Icons.Rounded.LocationCity, "No demo city", "Settings", "Settings. Choose a demo city", onSettings)
         state.location == null ->
             EmptySpot(Icons.Rounded.GpsNotFixed, "Finding signal", "Settings", "Open compass settings", onSettings)
         state.queryResult == null || state.isRefreshing ->
@@ -435,8 +434,7 @@ private fun Metrics(
 private fun CategoryButton(category: PoiCategory, onClick: () -> Unit) {
     ExpressivePillButton(
         onClick, Modifier.fillMaxWidth().semantics {
-            contentDescription = "Change category"
-            stateDescription = category.displayName
+            contentDescription = "${category.displayName}. Change category"
         },
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
     ) {
