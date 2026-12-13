@@ -43,7 +43,7 @@ The `HAPTICS` row in Settings picks the feel: Off, Subtle, Balanced (the default
 
 ## Switchable quests
 
-Liquor stores are the default. One tap on `CHANGE CATEGORY` switches the needle to:
+Liquor stores are the default. Tap the category pill to pick a different quest:
 
 - Liquor Store
 - Bar & Pub
@@ -72,10 +72,10 @@ feature/
 Requires JDK 21 and Android SDK 36 (`compileSdk = 36`, `targetSdk = 36`, `minSdk = 26`).
 
 ```bash
-# Run unit tests across all 7 modules (162 unit tests)
+# Run unit tests across all 7 modules (164 test cases, including multi-SDK Robolectric checks)
 ./gradlew :core:model:test testDebugUnitTest
 
-# Render Compose screenshots locally (adds 8 screenshot tests)
+# Render Compose screenshots locally (adds 19 screenshot and semantics tests)
 DEADSOBER_SCREENSHOTS=1 ./gradlew :feature:onboarding:testDebugUnitTest :feature:compass:testDebugUnitTest
 
 # Assemble the debug APK
