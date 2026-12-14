@@ -27,7 +27,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.deadsober.core.designsystem.components.RedactedRevealBar
@@ -126,28 +128,30 @@ class OnboardingScreenshotTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             DeadSoberTheme(themeMode = ThemeMode.DARK, dynamicColor = false) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RedactedRevealBar(
-                        revealed = true,
-                        revealedTitle = "Astor Wines & Spirits",
-                        revealedSubtitle = "126 ft",
-                        openingStatus = OpeningStatus.CLOSED,
-                        onToggleReveal = {},
-                    )
-                    RedactedRevealBar(
-                        revealed = true,
-                        revealedTitle = "Sunny's Bar",
-                        revealedSubtitle = "0.4 mi",
-                        openingStatus = OpeningStatus.CLOSING_SOON,
-                        onToggleReveal = {},
-                    )
-                    RedactedRevealBar(
-                        revealed = true,
-                        revealedTitle = "Bodega 24",
-                        revealedSubtitle = "0.2 mi",
-                        openingStatus = OpeningStatus.UNKNOWN,
-                        onToggleReveal = {},
-                    )
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        RedactedRevealBar(
+                            revealed = true,
+                            revealedTitle = "Astor Wines & Spirits",
+                            revealedSubtitle = "126 ft",
+                            openingStatus = OpeningStatus.CLOSED,
+                            onToggleReveal = {},
+                        )
+                        RedactedRevealBar(
+                            revealed = true,
+                            revealedTitle = "Sunny's Bar",
+                            revealedSubtitle = "0.4 mi",
+                            openingStatus = OpeningStatus.CLOSING_SOON,
+                            onToggleReveal = {},
+                        )
+                        RedactedRevealBar(
+                            revealed = true,
+                            revealedTitle = "Bodega 24",
+                            revealedSubtitle = "0.2 mi",
+                            openingStatus = OpeningStatus.UNKNOWN,
+                            onToggleReveal = {},
+                        )
+                    }
                 }
             }
         }

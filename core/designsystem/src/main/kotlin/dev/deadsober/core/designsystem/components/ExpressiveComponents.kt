@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
@@ -359,6 +361,7 @@ fun OpeningStatusPill(
             style = MaterialTheme.typography.labelMedium,
             color = content,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -427,39 +430,46 @@ fun RedactedRevealBar(
                     status = openingStatus,
                 )
             } else {
-                Row(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 72.dp)
                         .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    RedactedBlocks(
-                        active = active,
-                        modifier = Modifier
-                            .weight(0.35f)
-                            .animateEnterExit(exit = shrinkHorizontally(tween(220), Alignment.Start) + fadeOut(tween(160))),
-                    )
-                    // Takes up to three quarters of the row, so the censor blocks keep the rest. At
-                    // large font sizes the label wraps onto a second line instead of clipping.
+                    val labelMaxWidth = maxWidth * 0.72f
                     Row(
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Icon(
-                            Icons.Rounded.Visibility,
-                            contentDescription = null,
-                            tint = revealAccent,
-                            modifier = Modifier.size(18.dp),
+                        RedactedBlocks(
+                            active = active,
+                            modifier = Modifier
+                                .weight(1f)
+                                .animateEnterExit(exit = shrinkHorizontally(tween(220), Alignment.Start) + fadeOut(tween(160))),
                         )
-                        Text(
-                            "TAP TO REVEAL",
-                            style = MaterialTheme.typography.eyebrow,
-                            color = revealAccent,
-                            maxLines = 2,
-                        )
+                        // Sized to its text, so the blocks fill everything up to the label. Capped
+                        // so the blocks keep some width, and at large font sizes the label wraps
+                        // onto a second line instead of clipping.
+                        Row(
+                            modifier = Modifier.widthIn(max = labelMaxWidth),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Visibility,
+                                contentDescription = null,
+                                tint = revealAccent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                "TAP TO REVEAL",
+                                style = MaterialTheme.typography.eyebrow,
+                                color = revealAccent,
+                                maxLines = 2,
+                            )
+                        }
                     }
                 }
             }
@@ -546,9 +556,11 @@ private fun DrawScope.drawRedactedRows(color: Color) {
     val bottomHeight = 12.dp.toPx()
     val radius = CornerRadius(2.dp.toPx())
     fun row(fractions: FloatArray, y: Float, h: Float, alpha: Float) {
+        // Fractions split the width left after the gaps, so the last bar never runs off the edge.
+        val available = (size.width - gap * (fractions.size - 1)).coerceAtLeast(0f)
         var x = 0f
         for (f in fractions) {
-            val w = size.width * f
+            val w = available * f
             drawRoundRect(color.copy(alpha = alpha), Offset(x, y), Size(w, h), radius)
             x += w + gap
         }

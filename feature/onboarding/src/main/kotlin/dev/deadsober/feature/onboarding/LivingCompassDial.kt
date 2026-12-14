@@ -436,22 +436,30 @@ private fun DialFace(state: CompassDialState, lock: () -> Float, modifier: Modif
                 startY = c.y - r * 0.66f,
                 endY = c.y,
             )
+            // Strokes built once per size, so drawing a frame allocates nothing.
+            val rimWidth = 1.dp.toPx()
+            val rimStroke = Stroke(rimWidth)
+            val lockWidth = 3.dp.toPx()
+            val lockStroke = Stroke(lockWidth)
+            val minorStroke = Stroke(1.dp.toPx(), cap = StrokeCap.Round)
+            val majorStroke = Stroke(2.dp.toPx(), cap = StrokeCap.Round)
+            val hubStroke = Stroke(2.dp.toPx())
+
             val pinRad = (HeroTargetBearing - 90f) * (PI / 180f).toFloat()
             val pinCenter = Offset(c.x + cos(pinRad) * r * 0.9f, c.y + sin(pinRad) * r * 0.9f)
 
             onDrawBehind {
                 drawCircle(face, r, c)
-                drawCircle(rim, r - 1.dp.toPx(), c, style = Stroke(1.dp.toPx()))
+                drawCircle(rim, r - rimWidth, c, style = rimStroke)
 
                 // Lock-on: a solid emerald bezel over the rim. Crossfades in, no blur or halo.
                 val g = lock()
                 if (g > 0.01f) {
-                    val width = 3.dp.toPx()
-                    drawCircle(lockRim.copy(alpha = g), r - width / 2f, c, style = Stroke(width))
+                    drawCircle(lockRim.copy(alpha = g), r - lockWidth / 2f, c, style = lockStroke)
                 }
 
-                drawPath(minor, tick.copy(alpha = 0.35f), style = Stroke(1.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(major, tick.copy(alpha = 0.8f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(minor, tick.copy(alpha = 0.35f), style = minorStroke)
+                drawPath(major, tick.copy(alpha = 0.8f), style = majorStroke)
 
                 cardinals.forEachIndexed { i, layout ->
                     val rad = (i * 90f - 90f) * (PI / 180f).toFloat()
@@ -472,7 +480,7 @@ private fun DialFace(state: CompassDialState, lock: () -> Float, modifier: Modif
                     drawPath(headPath, headBrush)
                 }
                 drawCircle(hub, r * 0.085f, c)
-                drawCircle(needleHead, r * 0.085f, c, style = Stroke(2.dp.toPx()))
+                drawCircle(needleHead, r * 0.085f, c, style = hubStroke)
                 drawCircle(needleHead, r * 0.03f, c)
             }
         },
