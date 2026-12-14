@@ -1,5 +1,6 @@
 package dev.deadsober.feature.onboarding
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,28 +16,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.graphics.shapes.RoundedPolygon
-import dev.deadsober.core.designsystem.theme.DeadSoberPolygons
-import dev.deadsober.core.designsystem.theme.DeadSoberTheme
-import dev.deadsober.core.designsystem.theme.addTo
 import kotlin.math.abs
-import kotlin.math.floor
-import kotlin.math.min
 
 /**
  * Layered parallax for page content. [pageOffset] is how far this page sits from the settled
@@ -87,88 +72,15 @@ internal fun OnboardingPageColumn(
     }
 }
 
-private class AmbientBlob(
-    val polygon: RoundedPolygon,
-    val anchorX: Float,
-    val anchorY: Float,
-    val sizeFraction: Float,
-    val depth: Float,
-    val spin: Float,
-    val alpha: Float,
-)
-
-private val Blobs = listOf(
-    AmbientBlob(DeadSoberPolygons.SoftClover, anchorX = 0.92f, anchorY = 0.12f, sizeFraction = 0.62f, depth = 0.22f, spin = 1f, alpha = 0.10f),
-    AmbientBlob(DeadSoberPolygons.ScallopedCookie, anchorX = -0.04f, anchorY = 0.58f, sizeFraction = 0.54f, depth = 0.38f, spin = -0.6f, alpha = 0.08f),
-    AmbientBlob(DeadSoberPolygons.CompassBadge, anchorX = 0.98f, anchorY = 0.9f, sizeFraction = 0.46f, depth = 0.55f, spin = 0.4f, alpha = 0.07f),
-)
-
 /**
- * Full-bleed backdrop behind the pager: a soft glow whose hue drifts from page to page, plus three
- * slow-turning Material shapes that slide at different speeds as you swipe. The whole thing is
- * one draw pass that reads [position] and [spin] during draw, so it never recomposes.
- *
- * @param position pager position in pages, e.g. 1.4 while swiping from page 1 to page 2.
- * @param spin 0..1 loop driving shape rotation.
+ * Full-bleed backdrop behind the pager: the plain page background. Nothing is drawn on top of it,
+ * so the dial and badges sit on a clean surface.
  */
 @Composable
-internal fun OnboardingBackdrop(
-    position: () -> Float,
-    spin: () -> Float,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val isDark = DeadSoberTheme.colors.isDark
-    val accents = remember(scheme) {
-        listOf(scheme.primary, scheme.secondary, scheme.tertiary, scheme.primary)
-    }
-    val background = scheme.background
-    val glowAlpha = if (isDark) 0.22f else 0.26f
-
+internal fun OnboardingBackdrop(modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxSize()
-            .drawWithCache {
-                val blobSizes = Blobs.map { it.sizeFraction * min(size.width, size.height * 0.75f) }
-                val blobPaths = Blobs.mapIndexed { i, blob ->
-                    Path().also { blob.polygon.addTo(it, Size(blobSizes[i], blobSizes[i])) }
-                }
-                onDrawBehind {
-                    drawRect(background)
-                    val p = position().coerceIn(0f, (accents.size - 1).toFloat())
-                    val accent = accentAt(accents, p)
-
-                    // Glow drifts sideways a little as you swipe, like light through a window.
-                    val glowCenter = Offset(size.width * (0.5f + 0.12f * (p - 1.5f) / 1.5f), size.height * 0.16f)
-                    drawRect(
-                        Brush.radialGradient(
-                            0f to accent.copy(alpha = glowAlpha),
-                            0.55f to accent.copy(alpha = glowAlpha * 0.25f),
-                            1f to Color.Transparent,
-                            center = glowCenter,
-                            radius = size.maxDimension * 0.75f,
-                        ),
-                    )
-
-                    val turn = spin() * 360f
-                    Blobs.forEachIndexed { i, blob ->
-                        val s = blobSizes[i]
-                        val x = size.width * blob.anchorX - s / 2f - p * size.width * blob.depth * 0.35f
-                        val y = size.height * blob.anchorY - s / 2f
-                        val tint = accentAt(accents, (p + i * 0.7f) % accents.size)
-                        translate(x, y) {
-                            rotate(turn * blob.spin, pivot = Offset(s / 2f, s / 2f)) {
-                                drawPath(blobPaths[i], tint.copy(alpha = blob.alpha))
-                            }
-                        }
-                    }
-                }
-            },
+            .background(MaterialTheme.colorScheme.background),
     )
-}
-
-private fun accentAt(accents: List<Color>, position: Float): Color {
-    val clamped = position.coerceIn(0f, (accents.size - 1).toFloat())
-    val index = floor(clamped).toInt().coerceAtMost(accents.size - 2)
-    return lerp(accents[index], accents[index + 1], clamped - index)
 }

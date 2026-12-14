@@ -70,7 +70,6 @@ import dev.deadsober.core.designsystem.components.ExpressivePageIndicator
 import dev.deadsober.core.designsystem.components.ExpressivePillButton
 import dev.deadsober.core.designsystem.theme.LocalDeadSoberHaptics
 import dev.deadsober.core.designsystem.theme.DeadSoberMotion
-import dev.deadsober.core.designsystem.theme.rememberLoopProgress
 import dev.deadsober.core.designsystem.theme.DeadSoberTheme
 import dev.deadsober.core.model.DemoCity
 import dev.deadsober.core.model.DistanceUnit
@@ -79,7 +78,7 @@ import dev.deadsober.core.model.PoiCategory
 import dev.deadsober.core.model.ThemeMode
 import dev.deadsober.feature.onboarding.pages.HeroPage
 import dev.deadsober.feature.onboarding.pages.LaunchPage
-import dev.deadsober.feature.onboarding.pages.OfflinePage
+import dev.deadsober.feature.onboarding.pages.MysteryPage
 import dev.deadsober.feature.onboarding.pages.PourPage
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -91,14 +90,13 @@ data class OnboardingUiState(
     val hasLocationPermission: Boolean = false,
     val availableDemoCities: List<DemoCity> = emptyList(),
     val selectedDemoCityId: String = "nyc_east_village",
-    val preCacheRequested: Boolean = true,
     /** True once the system will no longer show the permission dialog ("Don't ask again"). */
     val locationPermanentlyDenied: Boolean = false,
 )
 
 /**
- * Four-step onboarding: a live compass hero, category and unit picks, offline and Mystery Mode
- * demos, then the location permission and a demo-city escape hatch.
+ * Four-step onboarding: a live compass hero, category and unit picks, a Mystery Mode playground,
+ * then the location permission and a demo-city escape hatch.
  *
  * Stateless apart from the pager position and two bits of local demo state. Every user choice
  * goes straight out through a callback, so the caller owns persistence.
@@ -112,7 +110,6 @@ fun OnboardingScreen(
     onSelectCategory: (PoiCategory) -> Unit,
     onToggleMysteryMode: (Boolean) -> Unit,
     onSelectDistanceUnit: (DistanceUnit) -> Unit,
-    onTogglePreCache: (Boolean) -> Unit,
     onRequestLocationPermission: () -> Unit,
     onSelectDemoCity: (String) -> Unit,
     onFinishWithLiveLocation: () -> Unit,
@@ -126,7 +123,6 @@ fun OnboardingScreen(
         onSelectCategory = onSelectCategory,
         onToggleMysteryMode = onToggleMysteryMode,
         onSelectDistanceUnit = onSelectDistanceUnit,
-        onTogglePreCache = onTogglePreCache,
         onRequestLocationPermission = onRequestLocationPermission,
         onSelectDemoCity = onSelectDemoCity,
         onFinishWithLiveLocation = onFinishWithLiveLocation,
@@ -143,7 +139,6 @@ internal fun OnboardingContent(
     onSelectCategory: (PoiCategory) -> Unit,
     onToggleMysteryMode: (Boolean) -> Unit,
     onSelectDistanceUnit: (DistanceUnit) -> Unit,
-    onTogglePreCache: (Boolean) -> Unit,
     onRequestLocationPermission: () -> Unit,
     onSelectDemoCity: (String) -> Unit,
     onFinishWithLiveLocation: () -> Unit,
@@ -175,11 +170,8 @@ internal fun OnboardingContent(
 
     BackHandler(enabled = canGoBack(currentPage)) { goTo(currentPage - 1) }
 
-    val backdropSpin = rememberLoopProgress(active = true, periodMillis = 90_000)
-    val position = { pagerState.currentPage + pagerState.currentPageOffsetFraction }
-
     Box(modifier.fillMaxSize()) {
-        OnboardingBackdrop(position = position, spin = { backdropSpin.value })
+        OnboardingBackdrop()
 
         Column(
             Modifier
@@ -218,11 +210,9 @@ internal fun OnboardingContent(
                         pageOffset = pageOffset,
                     )
 
-                    OnboardingPage.Offline -> OfflinePage(
-                        preCacheRequested = state.preCacheRequested,
+                    OnboardingPage.Mystery -> MysteryPage(
                         mysteryModeEnabled = state.mysteryModeEnabled,
                         distanceUnit = state.distanceUnit,
-                        onTogglePreCache = onTogglePreCache,
                         onToggleMysteryMode = onToggleMysteryMode,
                         active = active,
                         pageOffset = pageOffset,
@@ -424,7 +414,6 @@ private fun PreviewHost(themeMode: ThemeMode, initialPage: Int, state: Onboardin
             onSelectCategory = {},
             onToggleMysteryMode = {},
             onSelectDistanceUnit = {},
-            onTogglePreCache = {},
             onRequestLocationPermission = {},
             onSelectDemoCity = {},
             onFinishWithLiveLocation = {},
@@ -449,9 +438,9 @@ private fun HeroAmoledPreview() = PreviewHost(ThemeMode.AMOLED, 0)
 @Composable
 private fun PourDarkPreview() = PreviewHost(ThemeMode.DARK, 1, PreviewState.copy(selectedCategory = PoiCategory.BREWERY))
 
-@Preview(name = "Offline, light", showBackground = true, widthDp = 393, heightDp = 852)
+@Preview(name = "Mystery, light", showBackground = true, widthDp = 393, heightDp = 852)
 @Composable
-private fun OfflineLightPreview() = PreviewHost(ThemeMode.LIGHT, 2)
+private fun MysteryLightPreview() = PreviewHost(ThemeMode.LIGHT, 2)
 
 @Preview(name = "Launch, AMOLED, granted", showBackground = true, widthDp = 393, heightDp = 852)
 @Composable

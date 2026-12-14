@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 internal enum class OnboardingPage {
     Hero,
     Pour,
-    Offline,
+    Mystery,
     Launch,
     ;
 

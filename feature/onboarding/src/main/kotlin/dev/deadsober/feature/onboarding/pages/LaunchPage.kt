@@ -38,8 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -53,7 +51,6 @@ import dev.deadsober.core.designsystem.components.PillEmphasis
 import dev.deadsober.core.designsystem.theme.CompassBadgeShape
 import dev.deadsober.core.designsystem.theme.LocalDeadSoberHaptics
 import dev.deadsober.core.designsystem.theme.DeadSoberMotion
-import dev.deadsober.core.designsystem.theme.DeadSoberTheme
 import dev.deadsober.core.model.DemoCity
 import dev.deadsober.feature.onboarding.OnboardingPageColumn
 import dev.deadsober.feature.onboarding.launchFootnote
@@ -100,19 +97,13 @@ internal fun LaunchPage(
 }
 
 /**
- * Compass-rosette pin with tonal rings pulsing out of it. Turns green with a check once location
- * is allowed.
+ * Compass-rosette badge, turning slowly, with nothing drawn around it. Turns green with a check
+ * once location is allowed.
  */
 @Composable
 private fun PinBeacon(granted: Boolean, blocked: Boolean, active: Boolean, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val pulse = rememberLoopProgress(active, periodMillis = 2600)
     val spin = rememberLoopProgress(active, periodMillis = 30_000)
-    val ringColor by animateColorAsState(
-        if (granted) DeadSoberTheme.colors.alignedGlow else scheme.primary,
-        DeadSoberMotion.ExpressiveEffects(),
-        label = "ringColor",
-    )
     val badge by animateColorAsState(
         if (granted) scheme.tertiaryContainer else scheme.primaryContainer,
         DeadSoberMotion.ExpressiveEffects(),
@@ -126,26 +117,12 @@ private fun PinBeacon(granted: Boolean, blocked: Boolean, active: Boolean, modif
 
     Box(
         modifier = modifier
-            .size(176.dp)
+            .size(112.dp)
             .semantics {
                 contentDescription = when {
                     granted -> "Location allowed"
                     blocked -> "Location blocked in settings"
                     else -> "Location not allowed yet"
-                }
-            }
-            .drawWithCache {
-                val minR = 46.dp.toPx()
-                val maxR = size.minDimension / 2f
-                val stroke = Stroke(2.dp.toPx())
-                onDrawBehind {
-                    for (i in 0 until 3) {
-                        val phase = (pulse.value + i / 3f) % 1f
-                        val r = minR + (maxR - minR) * phase
-                        val alpha = (1f - phase) * 0.55f
-                        drawCircle(ringColor.copy(alpha = alpha * 0.35f), r)
-                        drawCircle(ringColor.copy(alpha = alpha), r, style = stroke)
-                    }
                 }
             },
         contentAlignment = Alignment.Center,

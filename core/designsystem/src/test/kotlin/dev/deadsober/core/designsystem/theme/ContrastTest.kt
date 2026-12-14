@@ -2,12 +2,13 @@ package dev.deadsober.core.designsystem.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
-import dev.deadsober.core.designsystem.components.StatusPillTintAlpha
-import dev.deadsober.core.designsystem.components.dotColor
-import dev.deadsober.core.designsystem.components.pillTint
+import dev.deadsober.core.designsystem.components.pillFill
+import dev.deadsober.core.designsystem.components.statusPillContent
 import dev.deadsober.core.model.OpeningStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,38 +27,32 @@ class ContrastTest {
     )
 
     @Test
-    fun `status pill labels clear 4_5 on every palette and backing surface`() {
+    fun `closed and closing soon pill labels clear 4_5 on every palette`() {
         palettes.forEach { (name, scheme, isDark) ->
             val tokens = deadSoberColorsFor(scheme, isDark, usesBrandPalette = true)
-            val statuses = mapOf(
-                "open" to tokens.openBadge,
-                "closing soon" to tokens.closingSoonBadge,
-                "closed" to tokens.closedBadge,
-                "unknown" to tokens.offlineBadge,
-            )
-            listOf(scheme.surfaceContainerHigh, scheme.surfaceContainerHighest, scheme.surface).forEach { surface ->
-                statuses.forEach { (status, tint) ->
-                    // Same recipe as OpeningStatusPill: 16% status tint over the surface, onSurface text.
-                    val pill = tint.copy(alpha = StatusPillTintAlpha).compositeOver(surface)
-                    val ratio = contrastRatio(scheme.onSurface, pill)
-                    assertTrue("$name $status label is $ratio:1", ratio >= 4.5f)
-                }
+            listOf(OpeningStatus.CLOSED, OpeningStatus.CLOSING_SOON).forEach { status ->
+                val fill = status.pillFill(tokens)
+                assertNotNull("$name $status should show a pill", fill)
+                val ratio = contrastRatio(statusPillContent(fill!!, scheme), fill)
+                assertTrue("$name $status label is $ratio:1", ratio >= 4.5f)
             }
         }
     }
 
     @Test
-    fun `unknown status dot clears 4_5 on its tinted pill on every palette and backing surface`() {
-        // The unknown pill has no label, so the dot has to carry it on its own.
+    fun `open and unknown statuses show no pill`() {
         palettes.forEach { (name, scheme, isDark) ->
             val tokens = deadSoberColorsFor(scheme, isDark, usesBrandPalette = true)
-            val dot = OpeningStatus.UNKNOWN.dotColor(tokens, scheme)
-            val tint = OpeningStatus.UNKNOWN.pillTint(tokens)
-            listOf(scheme.surfaceContainerHigh, scheme.surfaceContainerHighest, scheme.surface).forEach { surface ->
-                val pill = tint.copy(alpha = StatusPillTintAlpha).compositeOver(surface)
-                val ratio = contrastRatio(dot, pill)
-                assertTrue("$name unknown dot is $ratio:1", ratio >= 4.5f)
-            }
+            assertNull("$name open", OpeningStatus.OPEN.pillFill(tokens))
+            assertNull("$name unknown", OpeningStatus.UNKNOWN.pillFill(tokens))
+        }
+    }
+
+    @Test
+    fun `closed and closing soon pills are distinct accent colors`() {
+        palettes.forEach { (name, scheme, isDark) ->
+            val tokens = deadSoberColorsFor(scheme, isDark, usesBrandPalette = true)
+            assertNotEquals(name, OpeningStatus.CLOSED.pillFill(tokens), OpeningStatus.CLOSING_SOON.pillFill(tokens))
         }
     }
 

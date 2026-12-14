@@ -161,7 +161,6 @@ private fun OnboardingDestination(
         onSelectCategory = { category -> appViewModel.editDraft { it.copy(category = category) } },
         onToggleMysteryMode = { enabled -> appViewModel.editDraft { it.copy(mysteryMode = enabled) } },
         onSelectDistanceUnit = { unit -> appViewModel.editDraft { it.copy(distanceUnit = unit) } },
-        onTogglePreCache = { enabled -> appViewModel.editDraft { it.copy(preCache = enabled) } },
         onRequestLocationPermission = onRequestLocationPermission,
         onSelectDemoCity = { id -> appViewModel.editDraft { it.copy(demoCityId = id) } },
         onFinishWithLiveLocation = appViewModel::finishWithLiveLocation,

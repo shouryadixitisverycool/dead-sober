@@ -39,6 +39,14 @@ class OnboardingLogicTest {
     }
 
     @Test
+    fun `pages run hero, pour, mystery, launch with no offline step`() {
+        assertEquals(
+            listOf("Hero", "Pour", "Mystery", "Launch"),
+            OnboardingPage.entries.map { it.name },
+        )
+    }
+
+    @Test
     fun `back and skip visibility`() {
         assertFalse(canGoBack(0))
         assertTrue(canGoBack(1))

@@ -57,26 +57,35 @@ class AppStateTest {
 
     @Test
     fun `finishing with live location saves choices and leaves demo mode`() {
-        val draft = OnboardingDraft(PoiCategory.BREWERY, false, DistanceUnit.METRIC, preCache = false, demoCityId = "x")
+        val draft = OnboardingDraft(PoiCategory.BREWERY, false, DistanceUnit.METRIC, demoCityId = "x")
         val saved = draft.finishWithLiveLocation(UserPreferences(demoModeEnabled = true))
         assertTrue(saved.onboardingCompleted)
         assertFalse(saved.demoModeEnabled)
         assertEquals(PoiCategory.BREWERY, saved.selectedCategory)
         assertEquals(DistanceUnit.METRIC, saved.distanceUnit)
         assertFalse(saved.mysteryModeDefault)
-        assertFalse(saved.autoPrefetchOnWifi)
+        // Caching is automatic, so onboarding never turns it off.
+        assertTrue(saved.autoPrefetchOnWifi)
     }
 
     @Test
     fun `finishing with demo mode saves the chosen city`() {
-        val draft = OnboardingDraft(PoiCategory.BREWERY, true, DistanceUnit.METRIC, preCache = false, demoCityId = "x")
+        val draft = OnboardingDraft(PoiCategory.BREWERY, true, DistanceUnit.METRIC, demoCityId = "x")
         val saved = draft.finishWithDemoMode(UserPreferences(themeMode = ThemeMode.LIGHT), "london_soho")
         assertTrue(saved.onboardingCompleted)
         assertTrue(saved.demoModeEnabled)
         assertEquals("london_soho", saved.demoCityId)
         assertEquals(PoiCategory.BREWERY, saved.selectedCategory)
-        assertFalse(saved.autoPrefetchOnWifi)
+        assertTrue(saved.autoPrefetchOnWifi)
         // Settings onboarding doesn't touch are kept.
         assertEquals(ThemeMode.LIGHT, saved.themeMode)
+    }
+
+    @Test
+    fun `finishing onboarding keeps an existing caching choice from settings`() {
+        val draft = OnboardingDraft(PoiCategory.BREWERY, true, DistanceUnit.METRIC, demoCityId = "x")
+        val existing = UserPreferences(autoPrefetchOnWifi = false)
+        assertFalse(draft.finishWithLiveLocation(existing).autoPrefetchOnWifi)
+        assertFalse(draft.finishWithDemoMode(existing, "london_soho").autoPrefetchOnWifi)
     }
 }

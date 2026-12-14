@@ -42,13 +42,13 @@ data class LocationPermissionState(
 
 /**
  * Choices made during onboarding. They stay here until the user finishes, so backing out of a
- * replay leaves the saved settings alone.
+ * replay leaves the saved settings alone. Caching nearby spots isn't a choice here: it is on by
+ * default and finishing leaves `autoPrefetchOnWifi` as it was.
  */
 data class OnboardingDraft(
     val category: PoiCategory,
     val mysteryMode: Boolean,
     val distanceUnit: DistanceUnit,
-    val preCache: Boolean,
     val demoCityId: String,
 ) : Serializable {
 
@@ -58,7 +58,6 @@ data class OnboardingDraft(
         selectedCategory = category,
         distanceUnit = distanceUnit,
         mysteryModeDefault = mysteryMode,
-        autoPrefetchOnWifi = preCache,
     )
 
     fun finishWithDemoMode(preferences: UserPreferences, cityId: String): UserPreferences = preferences.copy(
@@ -68,7 +67,6 @@ data class OnboardingDraft(
         selectedCategory = category,
         distanceUnit = distanceUnit,
         mysteryModeDefault = mysteryMode,
-        autoPrefetchOnWifi = preCache,
     )
 
     fun toUiState(permission: LocationPermissionState, cities: List<DemoCity>): OnboardingUiState =
@@ -79,7 +77,6 @@ data class OnboardingDraft(
             hasLocationPermission = permission.granted,
             availableDemoCities = cities,
             selectedDemoCityId = demoCityId,
-            preCacheRequested = preCache,
             locationPermanentlyDenied = permission.permanentlyDenied,
         )
 
@@ -90,7 +87,6 @@ data class OnboardingDraft(
             category = preferences.selectedCategory,
             mysteryMode = preferences.mysteryModeDefault,
             distanceUnit = preferences.distanceUnit,
-            preCache = preferences.autoPrefetchOnWifi,
             demoCityId = preferences.demoCityId,
         )
     }
