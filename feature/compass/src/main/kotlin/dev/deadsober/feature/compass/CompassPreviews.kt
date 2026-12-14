@@ -6,7 +6,6 @@ import dev.deadsober.core.designsystem.theme.DeadSoberTheme
 import dev.deadsober.core.model.CompassReading
 import dev.deadsober.core.model.DataFreshness
 import dev.deadsober.core.model.GeoPoint
-import dev.deadsober.core.model.OfflineStorageStats
 import dev.deadsober.core.model.OpeningStatus
 import dev.deadsober.core.model.Poi
 import dev.deadsober.core.model.PoiCategory
@@ -26,14 +25,13 @@ internal fun CompassPreview(theme: ThemeMode, revealed: Boolean = false, arrived
         compassReading = CompassReading(heading, heading, 0f, true, 0f, 0f, SensorAccuracy.HIGH),
         hasLocationPermission = true,
         queryResult = PoiQueryResult(spots, DataFreshness.CACHED_FRESH, false, null),
-        storageStats = OfflineStorageStats(1246, 32, 512000, 15000000, emptyList()),
         isTargetRevealed = revealed,
         isAligned = arrived,
         hasArrived = arrived,
     )
     DeadSoberTheme(theme) {
         CompassScreen(
-            state, onOpenPacks = {}, onCalibrate = {}, onSettings = {}, onChangeCategory = {}, onShowAll = {},
+            state, onRetry = {}, onCalibrate = {}, onSettings = {}, onChangeCategory = {}, onShowAll = {},
             onRequestLocationPermission = {}, onSimulateHeadingDrag = {}, onNextTarget = {},
             onPreviousTarget = {}, onToggleReveal = {}, onToggleUnit = {}, onDirections = {}, onShare = {},
         )

@@ -19,7 +19,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.deadsober.core.model.Poi
 
-private enum class Panel { Packs, Calibration, Settings, Categories }
+private enum class Panel { Calibration, Settings, Categories }
 
 @Composable
 fun CompassRoute(
@@ -48,7 +48,7 @@ fun CompassRoute(
     }
     CompassScreen(
         state = state,
-        onOpenPacks = { showPanel(Panel.Packs) },
+        onRetry = viewModel::refreshNearby,
         onCalibrate = { showPanel(Panel.Calibration) },
         onSettings = { showPanel(Panel.Settings) },
         onChangeCategory = { showPanel(Panel.Categories) },
@@ -84,21 +84,6 @@ fun CompassRoute(
             },
             onDismiss = dismiss,
         )
-        Panel.Packs -> OfflinePacksSheet(
-            stats = state.storageStats,
-            progress = state.syncProgress,
-            located = state.location != null,
-            refreshing = state.isRefreshing,
-            downloading = state.isDownloading,
-            autoPrefetch = state.preferences.autoPrefetchOnWifi,
-            onPrefetch = viewModel::setAutoPrefetchOnWifi,
-            onDownload = viewModel::downloadPack,
-            onDelete = viewModel::deletePack,
-            onClear = viewModel::clearCache,
-            onRefresh = viewModel::refreshNearby,
-            onSoftTap = viewModel::onSoftTap,
-            onDismiss = dismiss,
-        )
         Panel.Settings -> SettingsSheet(
             preferences = state.preferences,
             cities = state.demoCities,
@@ -108,6 +93,7 @@ fun CompassRoute(
             onMystery = viewModel::setMysteryModeDefault,
             onTrueNorth = viewModel::setTrueNorthEnabled,
             onHaptics = viewModel::setHapticIntensity,
+            onCacheLimit = viewModel::setOfflineStorageBudgetMb,
             onDemo = viewModel::setDemoModeEnabled,
             onCity = viewModel::setDemoCity,
             onReplay = {

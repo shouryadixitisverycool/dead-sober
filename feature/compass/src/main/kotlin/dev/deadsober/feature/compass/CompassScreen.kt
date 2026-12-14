@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,8 +39,6 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GpsNotFixed
 import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.LocationOff
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Settings
@@ -76,21 +73,18 @@ import dev.deadsober.core.designsystem.theme.DeadSoberMotion
 import dev.deadsober.core.designsystem.theme.DeadSoberTheme
 import dev.deadsober.core.designsystem.theme.readoutHero
 import dev.deadsober.core.designsystem.theme.readoutSmall
-import dev.deadsober.core.designsystem.theme.rememberLoopProgress
-import dev.deadsober.core.model.DataFreshness
 import dev.deadsober.core.model.DistanceFormatter
 import dev.deadsober.core.model.DistanceUnit
 import dev.deadsober.core.model.Poi
 import dev.deadsober.core.model.PoiCategory
 import dev.deadsober.core.model.RankedPoi
 import dev.deadsober.core.model.SensorAccuracy
-import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
 fun CompassScreen(
     state: CompassUiState,
-    onOpenPacks: () -> Unit,
+    onRetry: () -> Unit,
     onCalibrate: () -> Unit,
     onSettings: () -> Unit,
     onChangeCategory: () -> Unit,
@@ -124,12 +118,9 @@ fun CompassScreen(
                 content = {
                     Chrome(
                         demo = if (prefs.demoModeEnabled) state.demoCity?.name.orEmpty() else null,
-                        freshness = state.queryResult?.freshness,
-                        offline = state.queryResult?.isOffline == true,
-                        cached = state.storageStats.totalPois,
                         needsCalibration = !state.canSimulateHeading &&
                             (reading?.accuracy == SensorAccuracy.UNRELIABLE || reading?.accuracy == SensorAccuracy.LOW),
-                        onOpenPacks, onCalibrate, onSettings,
+                        onCalibrate, onSettings,
                     )
                     CompassDialCanvas(
                         state.headingDegrees, if (target != null) state.relativeBearingDegrees else null,
@@ -152,7 +143,7 @@ fun CompassScreen(
                                 )
                             }
                         } else {
-                            NoTarget(state, onRequestLocationPermission, onSettings, onOpenPacks, onShowAll)
+                            NoTarget(state, onRequestLocationPermission, onSettings, onRetry, onShowAll)
                         }
                         Metrics(
                             reading?.let { state.headingDegrees.roundToInt() % 360 },
@@ -185,49 +176,18 @@ fun CompassScreen(
 @Composable
 private fun Chrome(
     demo: String?,
-    freshness: DataFreshness?,
-    offline: Boolean,
-    cached: Int,
     needsCalibration: Boolean,
-    onOpenPacks: () -> Unit,
     onCalibrate: () -> Unit,
     onSettings: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val count = remember(cached) { String.format(Locale.US, "%,d", cached) }
-    val spots = if (cached == 1) "1 spot" else "$count spots"
-    val live = demo == null && !offline && freshness == DataFreshness.LIVE
-    val status = when {
-        demo != null && demo.isBlank() -> "Demo"
-        demo != null -> "Demo · $demo"
-        offline -> "Offline · $spots"
-        live -> "Live · $spots"
-        else -> "Cached · $spots"
-    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-            Surface(
-                onClick = onOpenPacks,
-                shape = CircleShape,
-                color = colors.surfaceContainerHigh,
-                modifier = Modifier.semantics { contentDescription = "$status. Offline packs" },
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (live) LiveDot() else Icon(
-                        when {
-                            demo != null -> Icons.Rounded.LocationOn
-                            offline -> Icons.Rounded.CloudOff
-                            else -> Icons.Rounded.OfflinePin
-                        },
-                        null, Modifier.size(18.dp),
-                        tint = if (offline && demo == null) DeadSoberTheme.colors.offlineBadge else colors.primary,
-                    )
+            if (demo != null) {
+                Surface(onClick = onSettings, shape = CircleShape, color = colors.surfaceContainerHigh) {
                     BasicText(
-                        demo?.ifBlank { "Demo" } ?: count,
+                        if (demo.isBlank()) "Demo" else "Demo · $demo",
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                         style = MaterialTheme.typography.readoutSmall.copy(color = colors.onSurface),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -243,16 +203,6 @@ private fun Chrome(
             )
         }
         FilledTonalIconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Settings") }
-    }
-}
-
-@Composable
-private fun LiveDot() {
-    val phase = rememberLoopProgress(active = true, periodMillis = 1600)
-    val color = DeadSoberTheme.colors.openBadge
-    Canvas(Modifier.size(18.dp)) {
-        drawCircle(color, (4f + 5f * phase.value).dp.toPx(), alpha = 0.4f * (1f - phase.value))
-        drawCircle(color, 4.dp.toPx())
     }
 }
 
@@ -385,7 +335,7 @@ private fun NoTarget(
     state: CompassUiState,
     onPermission: () -> Unit,
     onSettings: () -> Unit,
-    onPacks: () -> Unit,
+    onRetry: () -> Unit,
     onShowAll: () -> Unit,
 ) {
     val demo = state.preferences.demoModeEnabled
@@ -397,21 +347,29 @@ private fun NoTarget(
         state.location == null ->
             EmptySpot(Icons.Rounded.GpsNotFixed, "Finding signal", "Settings", "Open compass settings", onSettings)
         state.queryResult == null || state.isRefreshing ->
-            EmptySpot(Icons.Rounded.Search, "Finding spots", "Offline packs", onClick = onPacks)
+            EmptySpot(Icons.Rounded.Search, "Finding spots")
         state.preferences.openNowOnly ->
             EmptySpot(Icons.Rounded.SearchOff, "No open spots", "Show all", "Show all spots", onShowAll)
-        state.queryResult.isOffline ->
-            EmptySpot(Icons.Rounded.CloudOff, "No spots cached", "Offline packs", onClick = onPacks)
-        else -> EmptySpot(Icons.Rounded.SearchOff, "No spots nearby", "Offline packs", onClick = onPacks)
+        demo -> EmptySpot(Icons.Rounded.SearchOff, "No spots nearby", "Settings", onClick = onSettings)
+        state.queryResult.isOffline -> EmptySpot(Icons.Rounded.CloudOff, "Offline", "Retry", onClick = onRetry)
+        else -> EmptySpot(Icons.Rounded.SearchOff, "No spots nearby", "Retry", onClick = onRetry)
     }
 }
 
 @Composable
-private fun EmptySpot(icon: ImageVector, title: String, action: String, description: String = action, onClick: () -> Unit) {
+private fun EmptySpot(
+    icon: ImageVector,
+    title: String,
+    action: String? = null,
+    description: String? = action,
+    onClick: (() -> Unit)? = null,
+) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Icon(icon, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(title, style = MaterialTheme.typography.titleMedium)
-        FilledTonalButton(onClick, Modifier.semantics { contentDescription = description }) { Text(action) }
+        if (action != null && onClick != null) {
+            FilledTonalButton(onClick, Modifier.semantics { contentDescription = description ?: action }) { Text(action) }
+        }
     }
 }
 

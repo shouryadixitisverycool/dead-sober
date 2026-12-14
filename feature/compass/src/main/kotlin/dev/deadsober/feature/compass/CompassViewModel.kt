@@ -21,7 +21,6 @@ import dev.deadsober.core.model.PoiQueryResult
 import dev.deadsober.core.model.PoiRepository
 import dev.deadsober.core.model.PreferencesRepository
 import dev.deadsober.core.model.SensorAccuracy
-import dev.deadsober.core.model.SyncProgress
 import dev.deadsober.core.model.ThemeMode
 import dev.deadsober.core.model.UserPreferences
 import kotlinx.coroutines.CancellationException
@@ -61,7 +60,6 @@ class CompassViewModel(
         CompassUiState(
             demoCities = poiRepository.availableDemoCities(),
             hasLocationPermission = locationEngine.hasLocationPermission(),
-            syncProgress = offlinePackManager.syncProgress.value,
         ),
     )
     val uiState: StateFlow<CompassUiState> = mutableState.asStateFlow()
@@ -82,22 +80,6 @@ class CompassViewModel(
     init {
         runAction("Couldn't read your settings.") {
             preferencesRepository.preferences.collect(::applyPreferences)
-        }
-        runAction("Couldn't check storage.") {
-            offlinePackManager.storageStats.collect { state = state.copy(storageStats = it) }
-        }
-        viewModelScope.launch {
-            offlinePackManager.syncProgress.collect { progress ->
-                val previous = state.syncProgress
-                state = state.copy(syncProgress = progress)
-                if (progress is SyncProgress.Completed && !progress.fromCache &&
-                    (previous !is SyncProgress.Completed || previous.fromCache)
-                ) {
-                    hapticController.onPackDownloadComplete()
-                } else if (progress is SyncProgress.Failed && previous !is SyncProgress.Failed) {
-                    hapticController.onErrorFeedback()
-                }
-            }
         }
     }
 
@@ -131,9 +113,6 @@ class CompassViewModel(
         } else {
             // An open spot can survive a filter change. Don't fire a second arrival or hide it again.
             if (categoryChanged || old.openNowOnly != prefs.openNowOnly) observeNearby(reset = categoryChanged)
-            if (!old.autoPrefetchOnWifi && prefs.autoPrefetchOnWifi && !prefs.demoModeEnabled) {
-                state.location?.let { prefetch(it.point) }
-            }
         }
     }
 
@@ -228,7 +207,7 @@ class CompassViewModel(
         if (previous == null || GeoMath.haversineMeters(previous, point) > 1_500.0) {
             lastRefresh = point
             refresh(point, force = false)
-            if (state.preferences.autoPrefetchOnWifi) prefetch(point)
+            prefetch(point)
         }
     }
 
@@ -399,7 +378,15 @@ class CompassViewModel(
     fun setMysteryModeDefault(enabled: Boolean) = switch(enabled) { it.copy(mysteryModeDefault = enabled) }
     fun setTrueNorthEnabled(enabled: Boolean) = switch(enabled) { it.copy(trueNorthEnabled = enabled) }
     fun setDemoModeEnabled(enabled: Boolean) = switch(enabled) { it.copy(demoModeEnabled = enabled) }
-    fun setAutoPrefetchOnWifi(enabled: Boolean) = switch(enabled) { it.copy(autoPrefetchOnWifi = enabled) }
+
+    fun setOfflineStorageBudgetMb(mb: Int) {
+        onSoftTap()
+        val clamped = mb.coerceIn(5, 25)
+        runAction("Couldn't apply the cache limit.") {
+            preferencesRepository.update { it.copy(offlineStorageBudgetMb = clamped) }
+            offlinePackManager.enforceStorageBudget(clamped)
+        }
+    }
 
     private fun switch(enabled: Boolean, transform: (UserPreferences) -> UserPreferences) {
         hapticController.onSwitchToggle(enabled)
@@ -418,7 +405,8 @@ class CompassViewModel(
 
     private fun refresh(point: GeoPoint, force: Boolean) {
         refreshJob?.cancel()
-        refreshJob = runAction("Couldn't refresh nearby spots. Check your connection.") {
+        val message = if (force) "Couldn't refresh nearby spots. Check your connection." else null
+        refreshJob = runAction(message) {
             state = state.copy(isRefreshing = true)
             try {
                 poiRepository.refreshNearby(point, forceNetwork = force).getOrThrow()
@@ -431,43 +419,18 @@ class CompassViewModel(
     }
 
     private fun prefetch(point: GeoPoint) {
-        runAction("Couldn't schedule a Wi-Fi update.") { offlinePackManager.scheduleBackgroundPrefetch(point) }
-    }
-
-    fun downloadPack(radiusKm: Int) {
-        val point = state.location?.point ?: return
-        if (radiusKm !in listOf(5, 15, 30) || state.isDownloading) return
-        onSoftTap()
-        val name = state.demoCity?.name ?: "%.3f, %.3f".format(java.util.Locale.US, point.latitude, point.longitude)
-        runAction("Couldn't save this area. Check your connection and try again.") {
-            state = state.copy(isDownloading = true, errorMessage = null)
-            try {
-                offlinePackManager.downloadRegionPack(name, point, radiusKm).getOrThrow()
-            } finally {
-                state = state.copy(isDownloading = false)
-            }
-        }
-    }
-
-    fun deletePack(packId: String) {
-        onSoftTap()
-        runAction("Couldn't delete that pack.") { offlinePackManager.deletePack(packId) }
-    }
-
-    fun clearCache() {
-        onSoftTap()
-        runAction("Couldn't clear the cache.") { offlinePackManager.clearAllCachedData() }
+        runAction(null) { offlinePackManager.scheduleBackgroundPrefetch(point) }
     }
 
     fun dismissError() { state = state.copy(errorMessage = null) }
 
-    private fun runAction(message: String, block: suspend () -> Unit) = viewModelScope.launch {
+    private fun runAction(message: String?, block: suspend () -> Unit) = viewModelScope.launch {
         try {
             block()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            state = state.copy(errorMessage = message)
+            if (message != null) state = state.copy(errorMessage = message)
         }
     }
 

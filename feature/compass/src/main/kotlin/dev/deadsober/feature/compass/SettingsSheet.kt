@@ -50,6 +50,9 @@ import dev.deadsober.core.model.DemoCity
 import dev.deadsober.core.model.HapticIntensity
 import dev.deadsober.core.model.ThemeMode
 import dev.deadsober.core.model.UserPreferences
+import kotlin.math.abs
+
+private val CacheLimits = listOf(5, 15, 25)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +65,7 @@ internal fun SettingsSheet(
     onMystery: (Boolean) -> Unit,
     onTrueNorth: (Boolean) -> Unit,
     onHaptics: (HapticIntensity) -> Unit,
+    onCacheLimit: (Int) -> Unit,
     onDemo: (Boolean) -> Unit,
     onCity: (String) -> Unit,
     onReplay: () -> Unit,
@@ -94,6 +98,9 @@ internal fun SettingsSheet(
                 style = MaterialTheme.typography.eyebrow,
             )
             SettingSegments(HapticIntensity.entries, preferences.hapticIntensity, onHaptics) { it.label }
+            Text("CACHE LIMIT", Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.eyebrow)
+            val selectedLimit = CacheLimits.minBy { abs(it - preferences.offlineStorageBudgetMb) }
+            SettingSegments(CacheLimits, selectedLimit, onCacheLimit) { "$it MB" }
             HorizontalDivider()
             SettingSwitch(
                 Icons.Rounded.VisibilityOff, "Mystery mode", preferences.mysteryModeDefault, onMystery,
@@ -135,7 +142,11 @@ internal fun SettingsSheet(
 
 @Composable
 private fun <T> SettingSegments(options: List<T>, selected: T, onSelect: (T) -> Unit, label: (T) -> String) {
-    val columns = if (LocalDensity.current.fontScale >= 1.35f) 2 else 4
+    val columns = when {
+        LocalDensity.current.fontScale < 1.35f -> options.size
+        options.size == 3 -> 1
+        else -> 2
+    }
     options.chunked(columns).forEach { row ->
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             row.forEachIndexed { index, option ->

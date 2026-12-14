@@ -8,39 +8,34 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
 import dev.deadsober.core.designsystem.theme.DeadSoberTheme
 import dev.deadsober.core.model.DataFreshness
+import dev.deadsober.core.model.DemoCity
 import dev.deadsober.core.model.GeoPoint
 import dev.deadsober.core.model.HapticIntensity
 import dev.deadsober.core.model.LocationReading
-import dev.deadsober.core.model.OfflineRegionPack
-import dev.deadsober.core.model.OfflineStorageStats
 import dev.deadsober.core.model.OpeningStatus
 import dev.deadsober.core.model.Poi
 import dev.deadsober.core.model.PoiCategory
 import dev.deadsober.core.model.PoiQueryResult
 import dev.deadsober.core.model.RankedPoi
 import dev.deadsober.core.model.SensorAccuracy
-import dev.deadsober.core.model.SyncProgress
 import dev.deadsober.core.model.ThemeMode
 import dev.deadsober.core.model.UserPreferences
 import org.junit.Assert.assertEquals
@@ -102,6 +97,7 @@ class CompassScreenshotTest {
                         selections += it
                         preferences = preferences.copy(hapticIntensity = it, hapticGuidanceEnabled = it != HapticIntensity.OFF)
                     },
+                    onCacheLimit = { preferences = preferences.copy(offlineStorageBudgetMb = it) },
                     onDemo = {}, onCity = {}, onReplay = {}, onDismiss = {},
                 )
             }
@@ -111,17 +107,25 @@ class CompassScreenshotTest {
             compose.onNodeWithText(intensity.label).assertIsDisplayed().performClick().assertIsSelected()
         }
         assertEquals(listOf(HapticIntensity.BALANCED) + HapticIntensity.entries, selections)
+        assertCacheLimit(stacked = false)
+        preferences = preferences.copy(offlineStorageBudgetMb = 22)
+        compose.onNodeWithText("25 MB").assertIsSelected()
+        preferences = preferences.copy(offlineStorageBudgetMb = 20)
+        compose.onNodeWithText("15 MB").assertIsSelected()
+        assertEquals(20, preferences.offlineStorageBudgetMb)
+        compose.onNodeWithText("25 MB").performClick().assertIsSelected()
         save("compact_settings", "Settings")
     }
 
     @Test
     @Config(sdk = [35], qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
-    fun largeTextSettingsUseTwoRowsPerPicker() {
+    fun largeTextSettingsWrapPickersWithoutClipping() {
         compose.setContent {
             DeadSoberTheme {
                 SettingsSheet(
                     UserPreferences(), emptyList(), null,
                     onTheme = {}, onDynamic = {}, onMystery = {}, onTrueNorth = {},
+                    onCacheLimit = {},
                     onHaptics = {}, onDemo = {}, onCity = {}, onReplay = {}, onDismiss = {},
                 )
             }
@@ -135,15 +139,16 @@ class CompassScreenshotTest {
             assertEquals(positions[2], positions[3])
             assertTrue(positions[2] > positions[0])
         }
-        compose.onNodeWithText("Crisp").performScrollTo().assertIsDisplayed()
-        save("large_settings", "THEME")
+        assertCacheLimit(stacked = true)
+        save("large_settings", "CACHE LIMIT")
     }
 
     @Test
     @Config(sdk = [35], qualifiers = "w393dp-h852dp-xxhdpi")
     fun categorySheetHidesLockedNameAndHoursUntilRevealed() {
         val venue = Poi(1, "Secret spot", PoiCategory.LIQUOR_STORE, GeoPoint(40.73, -73.99))
-        val spots = OpeningStatus.entries.mapIndexed { index, status ->
+        val statuses = listOf(OpeningStatus.CLOSED, OpeningStatus.CLOSING_SOON, OpeningStatus.OPEN, OpeningStatus.UNKNOWN)
+        val spots = statuses.mapIndexed { index, status ->
             val spot = if (index == 0) venue else venue.copy(id = 1L + index, name = "Spot ${index + 1}")
             RankedPoi(spot, 38.4 + index * 20, 109f, status, 1)
         }
@@ -156,62 +161,30 @@ class CompassScreenshotTest {
         compose.onNodeWithText("Hidden").assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Reveal on the compass"))
         compose.onNodeWithText(venue.name).assertDoesNotExist()
-        val open = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Open")
-        compose.onNode(open).assertDoesNotExist()
+        compose.onNodeWithText("Closed").assertDoesNotExist()
+        compose.onNodeWithText("Closing soon").assertIsDisplayed()
         revealed = true
-        compose.onNodeWithText(venue.name).assertIsDisplayed().assert(open)
+        compose.onNodeWithText(venue.name).assertIsDisplayed()
+        compose.onNodeWithText("Closed").assertIsDisplayed()
+        compose.onNodeWithText("Open").assertDoesNotExist()
+        compose.onNodeWithText("Hours unknown").assertDoesNotExist()
+        compose.onNodeWithText("Spot 3")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Open"))
+        compose.onNodeWithText("Spot 4")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Hours unknown"))
         save("categories", "Category")
     }
 
-    @Test
-    @Config(sdk = [35], qualifiers = "w320dp-h568dp-xhdpi")
-    fun offlinePacksKeepRadiusAndClearActionsDistinct() {
-        val pack = OfflineRegionPack("nyc", "NYC East Village", GeoPoint(40.73, -73.99), 15, 144, 2400000, 0, 0)
-        var radius = 0
-        var cleared = false
-        compose.setContent {
-            DeadSoberTheme {
-                OfflinePacksSheet(
-                    OfflineStorageStats(144, 8, 2400000, 15000000, listOf(pack)), SyncProgress.Idle,
-                    located = true, refreshing = false, downloading = false, autoPrefetch = true,
-                    onPrefetch = {}, onDownload = { radius = it }, onDelete = {}, onClear = { cleared = true },
-                    onRefresh = {}, onSoftTap = {}, onDismiss = {},
-                )
-            }
+    private fun assertCacheLimit(stacked: Boolean) {
+        if (stacked) compose.onNodeWithText("Mystery mode").performScrollTo()
+        compose.onNodeWithText("CACHE LIMIT").assertIsDisplayed()
+        assertTextFits("CACHE LIMIT")
+        compose.onNodeWithText("15 MB").assertIsSelected()
+        val positions = listOf("5 MB", "15 MB", "25 MB").map { label ->
+            assertTextFits(label)
+            compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
         }
-        compose.onNodeWithText("2.4 / 15 MB").assertIsDisplayed()
-        save("compact_offline", "Offline")
-        compose.onNodeWithContentDescription("Download 15 km around you").performClick()
-        assertEquals(15, radius)
-        compose.onNodeWithContentDescription("Clear offline data").performClick()
-        compose.onNodeWithText("Clear cache and packs?").assertIsDisplayed()
-        compose.onNodeWithText("Re-downloading needs a connection.").assertIsDisplayed()
-        assertEquals(false, cleared)
-    }
-
-    @Test
-    @Config(sdk = [35], qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
-    fun largeTextOfflineShowsFailureAndFullPackName() {
-        val pack = OfflineRegionPack("nyc", "NYC East Village South", GeoPoint(40.73, -73.99), 15, 144, 2400000, 0, 0)
-        compose.setContent {
-            DeadSoberTheme {
-                OfflinePacksSheet(
-                    OfflineStorageStats(1246, 8, 2400000, 15000000, listOf(pack)),
-                    SyncProgress.Failed("Network unavailable", hasCachedFallback = true),
-                    located = true, refreshing = false, downloading = false, autoPrefetch = true,
-                    onPrefetch = {}, onDownload = {}, onDelete = {}, onClear = {},
-                    onRefresh = {}, onSoftTap = {}, onDismiss = {},
-                )
-            }
-        }
-        compose.onNodeWithText("Network unavailable", substring = true)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        save("large_offline", "Offline")
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
-        save("large_pack", pack.name)
-        assertTextFits(pack.name)
-        assertTextFits("15 km · 144")
-        compose.onNodeWithContentDescription("Delete ${pack.name}, 15 km").assertIsDisplayed()
+        assertTrue(positions.zipWithNext().all { (a, b) -> if (stacked) a < b else a == b })
     }
 
     @Test
@@ -253,18 +226,29 @@ class CompassScreenshotTest {
     @Config(sdk = [35], qualifiers = "w320dp-h568dp-xhdpi")
     fun manualDialRespondsToDragWithoutVisibleInstructions() {
         var turns = 0
+        var settingsOpened = false
+        var state by mutableStateOf(CompassUiState(preferences = UserPreferences(demoModeEnabled = true)))
         compose.setContent {
             DeadSoberTheme {
                 CompassScreen(
-                    CompassUiState(preferences = UserPreferences(demoModeEnabled = true)),
-                    onOpenPacks = {}, onCalibrate = {}, onSettings = {}, onChangeCategory = {},
+                    state,
+                    onRetry = {}, onCalibrate = {}, onSettings = { settingsOpened = true }, onChangeCategory = {},
                     onShowAll = {}, onRequestLocationPermission = {}, onSimulateHeadingDrag = { turns++ },
                     onNextTarget = {}, onPreviousTarget = {}, onToggleReveal = {}, onToggleUnit = {},
                     onDirections = {}, onShare = {},
                 )
             }
         }
+        compose.onNodeWithText("Demo").assertIsDisplayed().performClick()
+        assertTrue(settingsOpened)
         compose.onNodeWithContentDescription("Settings. Choose a demo city").assertIsDisplayed()
+        val city = DemoCity("nyc", "New York", "East Village", GeoPoint(40.73, -73.99))
+        state = state.copy(
+            demoCities = listOf(city),
+            location = LocationReading(city.point, 0f, provider = "demo", timestampEpochMs = 0L),
+        )
+        compose.onNodeWithText("Demo · New York").assertIsDisplayed()
+        assertTextFits("Demo · New York")
         compose.onNodeWithText("Drag dial to turn").assertDoesNotExist()
         compose.onNodeWithTag("dialDragCue").assertIsDisplayed()
         save("manual_dial")
@@ -284,13 +268,12 @@ class CompassScreenshotTest {
             hasLocationPermission = true,
             location = LocationReading(GeoPoint(40.73, -73.99), 0f, provider = "gps", timestampEpochMs = 0L),
             queryResult = PoiQueryResult(emptyList(), DataFreshness.LIVE, false, null),
-            storageStats = OfflineStorageStats(48, 2, 12000, 15000000, emptyList()),
         )
         compose.mainClock.autoAdvance = false
         compose.setContent {
             DeadSoberTheme {
                 CompassScreen(
-                    state, onOpenPacks = {}, onCalibrate = {}, onSettings = {}, onChangeCategory = {},
+                    state, onRetry = {}, onCalibrate = {}, onSettings = {}, onChangeCategory = {},
                     onShowAll = { showAll = true }, onRequestLocationPermission = {}, onSimulateHeadingDrag = {},
                     onNextTarget = {}, onPreviousTarget = {}, onToggleReveal = {}, onToggleUnit = {},
                     onDirections = {}, onShare = {},
@@ -298,7 +281,8 @@ class CompassScreenshotTest {
             }
         }
         compose.mainClock.advanceTimeBy(800)
-        compose.onNodeWithContentDescription("Live · 48 spots. Offline packs").assertIsDisplayed()
+        compose.onNodeWithText("48").assertDoesNotExist()
+        compose.onNodeWithText("Offline packs").assertDoesNotExist()
         compose.onNodeWithText("No open spots").assertIsDisplayed()
         save("no_open_spots")
         compose.onNodeWithText("Show all").performClick()
@@ -311,8 +295,11 @@ class CompassScreenshotTest {
         compose.setContent { CompassPreview(theme, revealed) }
         compose.mainClock.advanceTimeBy(800)
         compose.onNodeWithText("126ft").assertIsDisplayed()
-        compose.onNodeWithText("1,246").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Cached · 1,246 spots. Offline packs").assertIsDisplayed()
+        compose.onNodeWithText("1,246").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Offline packs", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Demo", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Calibrate compass").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
         compose.onNodeWithText("1 min").assertIsDisplayed()
         compose.onNodeWithText("1/8").assertIsDisplayed()
         compose.onNodeWithText("Liquor Store").assertIsDisplayed()
