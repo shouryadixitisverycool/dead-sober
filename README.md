@@ -8,19 +8,19 @@ The name is a riff on dead reckoning, the old trick of navigating with no landma
 
 ### The compass
 
-Follow the glowing needle blind, or tap the censor bar to unmask the spot, its open status, address, and walking ETA.
+Follow the needle blind, or tap the censor bar to unmask the spot, its address, and walking ETA (spots are assumed open; accented badges appear only when a spot is closing soon or closed).
 
 ![Dead Sober compass in mystery mode and revealed mode](docs/screenshots/compass_showcase.png)
 
 ### Four-step Material 3 onboarding
 
-Drag the living compass dial on page one, pick your default quest and distance units, test Mystery Mode on the airplane-mode screen, and launch with live GPS or a simulated demo city.
+Drag the living compass dial on page one, pick your default quest and distance units, test Mystery Mode on page three, and launch with live GPS or a simulated demo city.
 
 ![Dead Sober Material 3 Expressive onboarding](docs/screenshots/onboarding_showcase.png)
 
 ## Why it feels fast (and works in airplane mode)
 
-- **Compact spatial tiles.** Places live in Room quantized into 0.05-degree (~5.5 km) grid cells with category bitmasks. Each spot takes about 96 bytes of fixed row overhead plus venue text, and LRU eviction keeps cached data under a strict user-configurable cap (15 MB default, 25 MB hard cap) while keeping user-downloaded region packs ahead of loose cells.
+- **Automatic spatial cache.** Nearby places are cached silently in Room quantized into 0.05-degree (~5.5 km) grid cells with category bitmasks. Each spot takes about 96 bytes of fixed row overhead plus venue text, and LRU eviction trims old cells automatically to the `CACHE LIMIT` you pick in Settings (5, 15, or 25 MB; 15 MB default).
 - **4.8 KB starter atlas.** A gzipped seed atlas of 144 curated venues across 6 demo cities (NYC East Village, London Soho, Tokyo Shibuya, San Francisco Mission, Chicago West Loop, Austin 6th Street) lets you try the full compass immediately indoors or with no network. Once real Overpass data covers a cell, seed rows step aside automatically.
 - **No API keys, no Play Services.** Regional 5 km, 15 km, and 30 km offline packs pull straight from OpenStreetMap Overpass mirrors (`overpass-api.de`, `overpass.kumi.systems`, `maps.mail.ru`) with automatic failover and response size guards. Location runs on Android's native `LocationManager`, so Dead Sober runs cleanly on stock Android, GrapheneOS, and de-Googled builds.
 - **Offline opening hours.** A pure-Kotlin OSM `opening_hours` evaluator handles `24/7`, weekday overrides, overnight spans past midnight, merged contiguous windows, 45-minute closing-soon badges, and per-city demo timezones without touching the network.
@@ -64,7 +64,7 @@ core/
   designsystem/       Material 3 Expressive palettes, WCAG contrast checks, shapes, motion, shared UI
 feature/
   onboarding/         4-step interactive onboarding pager with drag-to-spin hero dial
-  compass/            Cached Canvas dial, mystery reveal bar, category/offline/settings sheets
+  compass/            Cached Canvas dial, mystery reveal bar, category and settings sheets
 ```
 
 ## Building and testing
@@ -72,10 +72,10 @@ feature/
 Requires JDK 21 and Android SDK 36 (`compileSdk = 36`, `targetSdk = 36`, `minSdk = 26`).
 
 ```bash
-# Run unit tests across all 7 modules (164 test cases, including multi-SDK Robolectric checks)
+# Run unit tests across all 7 modules (168 test cases, including multi-SDK Robolectric checks)
 ./gradlew :core:model:test testDebugUnitTest
 
-# Render Compose screenshots locally (adds 19 screenshot and semantics tests)
+# Render Compose screenshots locally (adds 18 screenshot and semantics tests)
 DEADSOBER_SCREENSHOTS=1 ./gradlew :feature:onboarding:testDebugUnitTest :feature:compass:testDebugUnitTest
 
 # Assemble the debug APK
