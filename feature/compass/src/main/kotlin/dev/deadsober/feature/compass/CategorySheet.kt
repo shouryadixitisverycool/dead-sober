@@ -131,7 +131,11 @@ internal fun CategorySheet(
                     selected = selected,
                     onClick = { onSelectSpot(spot.poi.id) },
                     modifier = Modifier.semantics {
-                        if (locked) stateDescription = "Reveal on the compass"
+                        when {
+                            locked -> stateDescription = "Reveal on the compass"
+                            spot.openingStatus == OpeningStatus.OPEN -> stateDescription = "Open"
+                            spot.openingStatus == OpeningStatus.UNKNOWN -> stateDescription = "Hours unknown"
+                        }
                     },
                     shape = MaterialTheme.shapes.medium,
                     color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,

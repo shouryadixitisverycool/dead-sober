@@ -532,7 +532,7 @@ class CompassViewModelTest {
     }
 
     @Test
-    fun refreshUsesCumulativeMovementAndRespectsWifiPreference() = scenario {
+    fun cumulativeMovementPrefetchesEvenWithLegacyWifiPreferenceOff() = scenario {
         prefs.update { it.copy(autoPrefetchOnWifi = false) }
         runCurrent()
         location.move(GeoPoint(0.01, 0.0))
@@ -542,7 +542,7 @@ class CompassViewModelTest {
         location.move(far)
         runCurrent()
         assertEquals(listOf(origin to false, far to false), pois.refreshes)
-        assertEquals(listOf(origin), packs.prefetches)
+        assertEquals(listOf(origin, far), packs.prefetches)
         assertEquals(far, compass.declination)
         vm.refreshNearby()
         runCurrent()
@@ -562,11 +562,12 @@ class CompassViewModelTest {
     @Test
     fun cacheLimitPersistsWithOneSoftTapPerSelection() = scenario {
         assertEquals(15, state.preferences.offlineStorageBudgetMb)
-        for (mb in listOf(5, 15, 25)) {
+        for (mb in listOf(25, 5, 15)) {
             vm.setOfflineStorageBudgetMb(mb)
             runCurrent()
             assertEquals(mb, prefs.preferences.value.offlineStorageBudgetMb)
             assertEquals(mb, state.preferences.offlineStorageBudgetMb)
+            assertEquals(mb, packs.enforcedBudgets.last())
         }
         assertEquals(3, haptics.softTaps)
         assertTrue(state.preferences.autoPrefetchOnWifi)
@@ -580,6 +581,7 @@ class CompassViewModelTest {
         vm.setOfflineStorageBudgetMb(100)
         runCurrent()
         assertEquals(25, prefs.preferences.value.offlineStorageBudgetMb)
+        assertEquals(listOf(5, 25), packs.enforcedBudgets)
     }
 
     @Test
@@ -857,7 +859,8 @@ private class FakePacks : OfflinePackManager {
     override val syncProgress = MutableStateFlow<SyncProgress>(SyncProgress.Idle)
     val prefetches = mutableListOf<GeoPoint>()
     override fun scheduleBackgroundPrefetch(origin: GeoPoint) { prefetches += origin }
-    override suspend fun enforceStorageBudget(budgetMb: Int) = Unit
+    val enforcedBudgets = mutableListOf<Int>()
+    override suspend fun enforceStorageBudget(budgetMb: Int) { enforcedBudgets += budgetMb }
     override suspend fun downloadRegionPack(name: String, center: GeoPoint, radiusKm: Int): Result<OfflineRegionPack> =
         error("Unexpected manual download")
     override suspend fun deletePack(packId: String) = error("Unexpected manual deletion")

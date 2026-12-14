@@ -108,6 +108,11 @@ class CompassScreenshotTest {
         }
         assertEquals(listOf(HapticIntensity.BALANCED) + HapticIntensity.entries, selections)
         assertCacheLimit(stacked = false)
+        preferences = preferences.copy(offlineStorageBudgetMb = 22)
+        compose.onNodeWithText("25 MB").assertIsSelected()
+        preferences = preferences.copy(offlineStorageBudgetMb = 20)
+        compose.onNodeWithText("15 MB").assertIsSelected()
+        assertEquals(20, preferences.offlineStorageBudgetMb)
         compose.onNodeWithText("25 MB").performClick().assertIsSelected()
         save("compact_settings", "Settings")
     }
@@ -163,6 +168,10 @@ class CompassScreenshotTest {
         compose.onNodeWithText("Closed").assertIsDisplayed()
         compose.onNodeWithText("Open").assertDoesNotExist()
         compose.onNodeWithText("Hours unknown").assertDoesNotExist()
+        compose.onNodeWithText("Spot 3")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Open"))
+        compose.onNodeWithText("Spot 4")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Hours unknown"))
         save("categories", "Category")
     }
 

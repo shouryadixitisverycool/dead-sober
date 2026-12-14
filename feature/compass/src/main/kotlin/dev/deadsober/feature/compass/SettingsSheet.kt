@@ -50,6 +50,9 @@ import dev.deadsober.core.model.DemoCity
 import dev.deadsober.core.model.HapticIntensity
 import dev.deadsober.core.model.ThemeMode
 import dev.deadsober.core.model.UserPreferences
+import kotlin.math.abs
+
+private val CacheLimits = listOf(5, 15, 25)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,7 +99,8 @@ internal fun SettingsSheet(
             )
             SettingSegments(HapticIntensity.entries, preferences.hapticIntensity, onHaptics) { it.label }
             Text("CACHE LIMIT", Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.eyebrow)
-            SettingSegments(listOf(5, 15, 25), preferences.offlineStorageBudgetMb, onCacheLimit) { "$it MB" }
+            val selectedLimit = CacheLimits.minBy { abs(it - preferences.offlineStorageBudgetMb) }
+            SettingSegments(CacheLimits, selectedLimit, onCacheLimit) { "$it MB" }
             HorizontalDivider()
             SettingSwitch(
                 Icons.Rounded.VisibilityOff, "Mystery mode", preferences.mysteryModeDefault, onMystery,

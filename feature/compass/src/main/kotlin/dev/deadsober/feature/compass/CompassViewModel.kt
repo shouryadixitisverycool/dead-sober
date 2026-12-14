@@ -113,9 +113,6 @@ class CompassViewModel(
         } else {
             // An open spot can survive a filter change. Don't fire a second arrival or hide it again.
             if (categoryChanged || old.openNowOnly != prefs.openNowOnly) observeNearby(reset = categoryChanged)
-            if (!old.autoPrefetchOnWifi && prefs.autoPrefetchOnWifi && !prefs.demoModeEnabled) {
-                state.location?.let { prefetch(it.point) }
-            }
         }
     }
 
@@ -210,7 +207,7 @@ class CompassViewModel(
         if (previous == null || GeoMath.haversineMeters(previous, point) > 1_500.0) {
             lastRefresh = point
             refresh(point, force = false)
-            if (state.preferences.autoPrefetchOnWifi) prefetch(point)
+            prefetch(point)
         }
     }
 
@@ -384,7 +381,11 @@ class CompassViewModel(
 
     fun setOfflineStorageBudgetMb(mb: Int) {
         onSoftTap()
-        update { it.copy(offlineStorageBudgetMb = mb.coerceIn(5, 25)) }
+        val clamped = mb.coerceIn(5, 25)
+        runAction("Couldn't apply the cache limit.") {
+            preferencesRepository.update { it.copy(offlineStorageBudgetMb = clamped) }
+            offlinePackManager.enforceStorageBudget(clamped)
+        }
     }
 
     private fun switch(enabled: Boolean, transform: (UserPreferences) -> UserPreferences) {
