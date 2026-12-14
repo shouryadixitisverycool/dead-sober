@@ -1,7 +1,6 @@
 package dev.deadsober.feature.compass
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,20 +29,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.deadsober.core.designsystem.components.OpeningStatusPill
 import dev.deadsober.core.designsystem.components.visual
 import dev.deadsober.core.designsystem.theme.ScallopedCookieShape
 import dev.deadsober.core.designsystem.theme.DeadSoberMotion
-import dev.deadsober.core.designsystem.theme.DeadSoberTheme
 import dev.deadsober.core.designsystem.theme.readoutMedium
 import dev.deadsober.core.model.DistanceFormatter
 import dev.deadsober.core.model.OpeningStatus
@@ -132,18 +127,11 @@ internal fun CategorySheet(
             items(spots, key = { it.poi.id }, span = { GridItemSpan(maxLineSpan) }) { spot ->
                 val selected = spot.poi.id == targetId
                 val locked = selected && !isTargetRevealed
-                val colors = DeadSoberTheme.colors
-                val (status, tint) = when (spot.openingStatus) {
-                    OpeningStatus.OPEN -> "Open" to colors.openBadge
-                    OpeningStatus.CLOSING_SOON -> "Closing soon" to colors.closingSoonBadge
-                    OpeningStatus.CLOSED -> "Closed" to colors.closedBadge
-                    OpeningStatus.UNKNOWN -> "Hours unknown" to colors.offlineBadge
-                }
                 Surface(
                     selected = selected,
                     onClick = { onSelectSpot(spot.poi.id) },
                     modifier = Modifier.semantics {
-                        stateDescription = if (locked) "Reveal on the compass" else status
+                        if (locked) stateDescription = "Reveal on the compass"
                     },
                     shape = MaterialTheme.shapes.medium,
                     color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
@@ -153,35 +141,23 @@ internal fun CategorySheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (!locked) OpeningMark(spot.openingStatus, tint)
                         Text(
                             if (locked) "Hidden" else spot.poi.name,
                             Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
+                        if (!locked) {
+                            when (spot.openingStatus) {
+                                OpeningStatus.CLOSED, OpeningStatus.CLOSING_SOON -> OpeningStatusPill(spot.openingStatus)
+                                OpeningStatus.OPEN, OpeningStatus.UNKNOWN -> Unit
+                            }
+                        }
                         Text(
                             DistanceFormatter.format(spot.distanceMeters, preferences.distanceUnit).compactText,
                             style = MaterialTheme.typography.readoutMedium,
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OpeningMark(status: OpeningStatus, tint: Color) {
-    Canvas(Modifier.size(12.dp)) {
-        when (status) {
-            OpeningStatus.OPEN -> drawCircle(tint, 5.dp.toPx())
-            OpeningStatus.CLOSING_SOON -> drawCircle(tint, 4.dp.toPx(), style = Stroke(2.dp.toPx()))
-            OpeningStatus.CLOSED -> drawLine(
-                tint, Offset(2.dp.toPx(), center.y), Offset(size.width - 2.dp.toPx(), center.y),
-                strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round,
-            )
-            OpeningStatus.UNKNOWN -> repeat(3) { index ->
-                drawCircle(tint, 1.25.dp.toPx(), Offset((2 + index * 4).dp.toPx(), center.y))
             }
         }
     }

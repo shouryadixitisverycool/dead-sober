@@ -4,10 +4,8 @@ import dev.deadsober.core.model.CompassReading
 import dev.deadsober.core.model.DemoCity
 import dev.deadsober.core.model.GeoMath
 import dev.deadsober.core.model.LocationReading
-import dev.deadsober.core.model.OfflineStorageStats
 import dev.deadsober.core.model.PoiQueryResult
 import dev.deadsober.core.model.RankedPoi
-import dev.deadsober.core.model.SyncProgress
 import dev.deadsober.core.model.UserPreferences
 
 data class CompassUiState(
@@ -21,10 +19,7 @@ data class CompassUiState(
     val isTargetRevealed: Boolean = !preferences.mysteryModeDefault,
     val isAligned: Boolean = false,
     val hasArrived: Boolean = false,
-    val storageStats: OfflineStorageStats = OfflineStorageStats(0, 0, 0, 0, emptyList()),
-    val syncProgress: SyncProgress = SyncProgress.Idle,
     val isRefreshing: Boolean = false,
-    val isDownloading: Boolean = false,
     val errorMessage: String? = null,
 ) {
     val demoCity: DemoCity?

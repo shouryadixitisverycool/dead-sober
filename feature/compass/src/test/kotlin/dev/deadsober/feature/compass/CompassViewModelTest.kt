@@ -522,6 +522,9 @@ class CompassViewModelTest {
             runCurrent()
             assertFalse(state.isRefreshing)
             assertEquals(1L, state.target?.poi?.id)
+            assertNull(state.errorMessage)
+            vm.refreshNearby()
+            runCurrent()
             assertTrue(state.errorMessage.orEmpty().contains("refresh"))
             vm.dismissError()
             assertNull(state.errorMessage)
@@ -530,7 +533,7 @@ class CompassViewModelTest {
 
     @Test
     fun refreshUsesCumulativeMovementAndRespectsWifiPreference() = scenario {
-        vm.setAutoPrefetchOnWifi(false)
+        prefs.update { it.copy(autoPrefetchOnWifi = false) }
         runCurrent()
         location.move(GeoPoint(0.01, 0.0))
         runCurrent()
@@ -547,50 +550,36 @@ class CompassViewModelTest {
     }
 
     @Test
-    fun packFeedbackSkipsReplayedStatusCacheHitsAndRepeatedTerminalStates() {
-        packs.syncProgress.value = SyncProgress.Completed(10, fromCache = false)
-        scenario {
-            fun progress(value: SyncProgress) {
-                packs.syncProgress.value = value
-                runCurrent()
-            }
-            progress(SyncProgress.Completed(20, fromCache = true))
-            assertEquals(0, haptics.packCompletes)
-            progress(SyncProgress.Downloading("Here", 0.9f, "Saving"))
-            progress(SyncProgress.Completed(30, fromCache = false))
-            progress(SyncProgress.Completed(31, fromCache = false))
-            assertEquals(1, haptics.packCompletes)
-            progress(SyncProgress.Failed("Offline", true))
-            progress(SyncProgress.Failed("Still offline", false))
-            assertEquals(1, haptics.errors)
-            progress(SyncProgress.Idle)
-            progress(SyncProgress.Failed("Offline", false))
-            assertEquals(2, haptics.errors)
-        }
+    fun backgroundCachingDoesNotVibrate() = scenario {
+        packs.syncProgress.value = SyncProgress.Completed(30, fromCache = false)
+        runCurrent()
+        packs.syncProgress.value = SyncProgress.Failed("Offline", true)
+        runCurrent()
+        assertEquals(0, haptics.packCompletes)
+        assertEquals(0, haptics.errors)
     }
 
     @Test
-    fun packsUseCurrentCenterAndReportProgressStorageAndDeletion() = scenario {
-        vm.uiState.test {
-            awaitItem()
-            packs.syncProgress.value = SyncProgress.Downloading("Here", 0.5f, "Saving tiles")
+    fun cacheLimitPersistsWithOneSoftTapPerSelection() = scenario {
+        assertEquals(15, state.preferences.offlineStorageBudgetMb)
+        for (mb in listOf(5, 15, 25)) {
+            vm.setOfflineStorageBudgetMb(mb)
             runCurrent()
-            assertEquals(packs.syncProgress.value, awaitItem().syncProgress)
-            for (radius in listOf(5, 15, 30)) {
-                vm.downloadPack(radius)
-                runCurrent()
-                val pack = expectMostRecentItem().storageStats.packs.last()
-                assertEquals(origin, pack.center)
-                assertEquals(radius, pack.radiusKm)
-            }
-            vm.deletePack("15")
-            runCurrent()
-            assertEquals(listOf("5", "30"), awaitItem().storageStats.packs.map { it.id })
-            vm.clearCache()
-            runCurrent()
-            assertTrue(awaitItem().storageStats.packs.isEmpty())
-            assertEquals(5, haptics.softTaps)
+            assertEquals(mb, prefs.preferences.value.offlineStorageBudgetMb)
+            assertEquals(mb, state.preferences.offlineStorageBudgetMb)
         }
+        assertEquals(3, haptics.softTaps)
+        assertTrue(state.preferences.autoPrefetchOnWifi)
+    }
+
+    @Test
+    fun cacheLimitClampsOutOfRangeValues() = scenario {
+        vm.setOfflineStorageBudgetMb(-1)
+        runCurrent()
+        assertEquals(5, prefs.preferences.value.offlineStorageBudgetMb)
+        vm.setOfflineStorageBudgetMb(100)
+        runCurrent()
+        assertEquals(25, prefs.preferences.value.offlineStorageBudgetMb)
     }
 
     @Test
@@ -677,9 +666,8 @@ class CompassViewModelTest {
         vm.setDynamicColorEnabled(false)
         vm.setTrueNorthEnabled(false)
         vm.setDemoModeEnabled(true)
-        vm.setAutoPrefetchOnWifi(false)
         runCurrent()
-        assertEquals(listOf(true, false, false, false, false, true, false), haptics.switchToggles)
+        assertEquals(listOf(true, false, false, false, false, true), haptics.switchToggles)
         assertEquals(0, haptics.softTaps)
         vm.setThemeMode(ThemeMode.LIGHT)
         vm.setDemoCity("second")
@@ -870,15 +858,8 @@ private class FakePacks : OfflinePackManager {
     val prefetches = mutableListOf<GeoPoint>()
     override fun scheduleBackgroundPrefetch(origin: GeoPoint) { prefetches += origin }
     override suspend fun enforceStorageBudget(budgetMb: Int) = Unit
-    override suspend fun downloadRegionPack(name: String, center: GeoPoint, radiusKm: Int): Result<OfflineRegionPack> {
-        val pack = OfflineRegionPack(radiusKm.toString(), name, center, radiusKm, 5, 100, 0, 1000)
-        storageStats.value = storageStats.value.copy(packs = storageStats.value.packs + pack)
-        return Result.success(pack)
-    }
-    override suspend fun deletePack(packId: String) {
-        storageStats.value = storageStats.value.copy(packs = storageStats.value.packs.filterNot { it.id == packId })
-    }
-    override suspend fun clearAllCachedData() {
-        storageStats.value = storageStats.value.copy(packs = emptyList())
-    }
+    override suspend fun downloadRegionPack(name: String, center: GeoPoint, radiusKm: Int): Result<OfflineRegionPack> =
+        error("Unexpected manual download")
+    override suspend fun deletePack(packId: String) = error("Unexpected manual deletion")
+    override suspend fun clearAllCachedData() = error("Unexpected cache clear")
 }

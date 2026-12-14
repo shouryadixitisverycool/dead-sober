@@ -78,7 +78,6 @@ internal fun CompassDialCanvas(
 ) {
     val rose = springAngle(-heading, "Compass rose")
     val needle = springAngle(relativeBearing ?: 0f, "Target needle")
-    val glow = animateFloatAsState(if (aligned) 1f else 0f, DeadSoberMotion.ExpressiveEffects(), label = "Lock")
     val currentHeading by rememberUpdatedState(heading)
     val turn by rememberUpdatedState(onHeading)
     var showCue by remember(simulated) { mutableStateOf(simulated) }
@@ -112,7 +111,7 @@ internal fun CompassDialCanvas(
             )
         },
     ) {
-        DialArt(rose, needle, glow, relativeBearing != null, Modifier.matchParentSize())
+        DialArt(rose, needle, aligned, relativeBearing != null, Modifier.matchParentSize())
         AnimatedVisibility(
             visible = showCue, exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp),
@@ -129,14 +128,14 @@ internal fun CompassDialCanvas(
 private fun DialArt(
     rose: State<Float>,
     needle: State<Float>,
-    glow: State<Float>,
+    aligned: Boolean,
     hasTarget: Boolean,
     modifier: Modifier,
 ) {
     val colors = LocalDeadSoberColors.current
     val scheme = MaterialTheme.colorScheme
     // Retain the cache modifier across sensor updates. Only the draw phase observes the springs.
-    val art = remember(colors, scheme, rose, needle, glow, hasTarget) {
+    val art = remember(colors, scheme, rose, needle, aligned, hasTarget) {
         Modifier.drawWithCache {
             val c = Offset(size.width / 2, size.height / 2)
             val r = (size.minDimension * 0.476f).coerceAtLeast(1f)
@@ -145,22 +144,9 @@ private fun DialArt(
             val rim = Stroke(1.dp.toPx())
             val fine = Stroke(r * 0.009f, cap = StrokeCap.Round)
             val bold = Stroke(r * 0.019f, cap = StrokeCap.Round)
-            val halo = Stroke(r * 0.064f, cap = StrokeCap.Round)
             val arc = Stroke(r * 0.026f, cap = StrokeCap.Round)
             val arcSize = Size(2 * r, 2 * r)
             val origin = Offset(c.x - r, c.y - r)
-            fun wash(color: Color) = Brush.radialGradient(
-                0f to color.copy(alpha = 0.04f),
-                0.74f to color.copy(alpha = 0.16f),
-                1f to Color.Transparent,
-                center = c, radius = r * 1.2f,
-            )
-            val ambient = wash(scheme.primary)
-            val aligned = wash(lock)
-            val beam = Brush.radialGradient(
-                0.48f to Color.Transparent, 1f to accent.copy(alpha = 0.2f),
-                center = c, radius = r,
-            )
             val minor = Path()
             val major = Path()
             repeat(72) { i ->
@@ -204,26 +190,17 @@ private fun DialArt(
                 listOf(scheme.onSurface, scheme.outline, scheme.outlineVariant, scheme.onSurfaceVariant),
                 start = c - Offset(r * 0.08f, r * 0.08f), end = c + Offset(r * 0.08f, r * 0.08f),
             )
-            val hot = Offset(c.x, c.y - r * 0.52f)
-            val bloom = Brush.radialGradient(
-                listOf(accent.copy(alpha = 0.42f), Color.Transparent), center = hot, radius = r * 0.25f,
-            )
             val pin = Offset(c.x, c.y - r)
             onDrawBehind {
-                val strength = glow.value
                 val rotation = rose.value
                 val aim = needle.value
                 val sweep = GeoMath.shortestAngularDeltaDegrees(0f, aim)
-                val signal = lerp(accent, lock, strength)
-                drawCircle(ambient, r * 1.2f, c, alpha = 1f - strength)
-                if (strength > 0f) drawCircle(aligned, r * 1.2f, c, alpha = strength)
-                drawCircle(scheme.outlineVariant, r, c, style = rim)
+                val signal = if (aligned) lock else accent
+                if (aligned && hasTarget) drawCircle(lock, r, c, style = bold)
+                else drawCircle(scheme.outlineVariant, r, c, style = rim)
                 drawCircle(scheme.outlineVariant, r * 0.62f, c, alpha = 0.42f, style = rim)
                 if (hasTarget) {
-                    drawArc(beam, -90f, sweep, true, origin, arcSize)
-                    drawArc(signal, -90f, sweep, false, origin, arcSize, alpha = 0.17f, style = halo)
                     drawArc(signal, -90f, sweep, false, origin, arcSize, style = arc)
-                    if (strength > 0f) drawCircle(lock, r, c, alpha = strength * 0.72f, style = bold)
                 }
                 rotate(rotation, c) {
                     drawPath(minor, scheme.onSurfaceVariant, alpha = 0.52f, style = fine)
@@ -241,7 +218,6 @@ private fun DialArt(
                 }
                 if (hasTarget) rotate(aim, c) {
                     drawCircle(signal, r * 0.045f, pin)
-                    drawCircle(bloom, r * 0.25f, hot)
                     drawPath(tailLeft, colors.needleTail)
                     drawPath(tailRight, tail)
                     drawPath(tipLeft, shine)
