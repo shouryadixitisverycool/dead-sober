@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -24,7 +25,14 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.deadsober.core.designsystem.components.RedactedRevealBar
 import dev.deadsober.core.designsystem.theme.DeadSoberTheme
+import dev.deadsober.core.model.OpeningStatus
 import dev.deadsober.core.model.PoiCategory
 import dev.deadsober.core.model.ThemeMode
 import org.junit.Rule
@@ -103,13 +111,53 @@ class OnboardingScreenshotTest {
 
     @Test
     @Config(sdk = [35], qualifiers = "w393dp-h852dp-xxhdpi")
-    fun revealedVenueReadsNameAndStatusTogether() {
+    fun revealedOpenVenueShowsNoStatusBadge() {
         setPage(2)
         compose.onNodeWithContentDescription("Hidden venue. Tap to reveal.").performClick()
         compose.mainClock.advanceTimeBy(1_500)
-        // The status pill exposes text, not a content description, so the merged card keeps the
-        // venue name alongside it instead of the pill's description replacing everything.
-        compose.onNode(hasText("Astor Wines & Spirits", substring = true) and hasText("Open")).assertExists()
+        compose.onNode(hasText("Astor Wines & Spirits", substring = true)).assertExists()
+        // Open is the assumed state, so the playground venue carries no badge at all.
+        compose.onAllNodes(hasText("Open"), useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w393dp-h852dp-xxhdpi")
+    fun revealedClosedVenueReadsNameAndBadgeTogether() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            DeadSoberTheme(themeMode = ThemeMode.DARK, dynamicColor = false) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RedactedRevealBar(
+                        revealed = true,
+                        revealedTitle = "Astor Wines & Spirits",
+                        revealedSubtitle = "126 ft",
+                        openingStatus = OpeningStatus.CLOSED,
+                        onToggleReveal = {},
+                    )
+                    RedactedRevealBar(
+                        revealed = true,
+                        revealedTitle = "Sunny's Bar",
+                        revealedSubtitle = "0.4 mi",
+                        openingStatus = OpeningStatus.CLOSING_SOON,
+                        onToggleReveal = {},
+                    )
+                    RedactedRevealBar(
+                        revealed = true,
+                        revealedTitle = "Bodega 24",
+                        revealedSubtitle = "0.2 mi",
+                        openingStatus = OpeningStatus.UNKNOWN,
+                        onToggleReveal = {},
+                    )
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_500)
+        // The badge exposes text, not a content description, so the merged card keeps the venue
+        // name alongside it instead of the badge's description replacing everything.
+        compose.onNode(hasText("Astor Wines & Spirits", substring = true) and hasText("Closed")).assertExists()
+        compose.onNode(hasText("Sunny's Bar", substring = true) and hasText("Closing soon")).assertExists()
+        compose.onAllNodes(hasText("Hours unknown"), useUnmergedTree = true).assertCountEquals(0)
+        save("tall_dark_status_badges")
     }
 
     private var pagerPage by mutableStateOf(0)
@@ -126,7 +174,6 @@ class OnboardingScreenshotTest {
                         onSelectCategory = {},
                         onToggleMysteryMode = {},
                         onSelectDistanceUnit = {},
-                        onTogglePreCache = {},
                         onRequestLocationPermission = {},
                         onSelectDemoCity = {},
                         onFinishWithLiveLocation = {},
@@ -150,7 +197,6 @@ class OnboardingScreenshotTest {
                     onSelectCategory = {},
                     onToggleMysteryMode = {},
                     onSelectDistanceUnit = {},
-                    onTogglePreCache = {},
                     onRequestLocationPermission = {},
                     onSelectDemoCity = {},
                     onFinishWithLiveLocation = {},
@@ -191,7 +237,6 @@ class OnboardingScreenshotTest {
                             onSelectCategory = {},
                             onToggleMysteryMode = {},
                             onSelectDistanceUnit = {},
-                            onTogglePreCache = {},
                             onRequestLocationPermission = {},
                             onSelectDemoCity = {},
                             onFinishWithLiveLocation = {},
@@ -203,6 +248,10 @@ class OnboardingScreenshotTest {
         }
         for (shot in all) {
             current = shot
+            // A write from the test thread only reaches the composition once snapshot changes are
+            // applied. With no animation on screen nothing else applies them, and the shot would
+            // capture the previous page.
+            Snapshot.sendApplyNotifications()
             compose.mainClock.advanceTimeBy(2_400)
             save("${prefix}_${shot.name}")
         }

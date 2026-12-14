@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -41,7 +40,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -57,7 +55,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.deadsober.core.designsystem.theme.LocalDeadSoberHaptics
-import dev.deadsober.core.designsystem.theme.ScallopedCookieShape
 import dev.deadsober.core.designsystem.theme.DeadSoberMotion
 import dev.deadsober.core.designsystem.theme.rememberLoopProgress
 import dev.deadsober.core.designsystem.theme.DeadSoberTheme
@@ -159,7 +156,7 @@ internal class CompassDialState(private val target: Float) {
         lastNeedle = value
         detents = frame.progress
         // Only a person can break the lock. Released inside the 8 to 12 degree band, the idle
-        // sway would otherwise carry the needle past 12 and flicker the glow on every swing.
+        // sway would otherwise carry the needle past 12 and flicker the rim on every swing.
         locked.value = if (steering) frame.locked else locked.value || frame.locked
         return if (steering) frame.haptic else DialHaptic.None
     }
@@ -185,7 +182,7 @@ internal class CompassDialState(private val target: Float) {
 }
 
 /**
- * Hero centerpiece: a slow-turning scalloped badge around a live compass dial. Drag or tap
+ * Hero centerpiece: a live compass dial with nothing behind it. Drag or tap
  * anywhere on it and the needle springs to your finger. Left alone, it settles and sways a few
  * degrees either way, like a real needle that never quite stops. TalkBack users get the heading
  * read out and two actions to turn it.
@@ -233,20 +230,20 @@ internal fun LivingCompassDial(
         }
     }
 
-    val badgeSpin = rememberLoopProgress(active, periodMillis = 48_000)
     val aligned by state.aligned
-    val glow by animateFloatAsState(
+    val lock by animateFloatAsState(
         targetValue = if (aligned) 1f else 0f,
         animationSpec = DeadSoberMotion.ExpressiveEffects(),
-        label = "alignedGlow",
+        label = "alignedRim",
     )
-    val badgeColor = MaterialTheme.colorScheme.primaryContainer
     val hint by animateFloatAsState(
         targetValue = if (state.interactions == 0 && !state.dragging) 1f else 0f,
         animationSpec = DeadSoberMotion.ExpressiveEffects(),
         label = "dragHint",
     )
     val hintColor = MaterialTheme.colorScheme.onSurfaceVariant
+    // Drives the hint arrows' breathing. Stops for good after the first touch.
+    val hintClock = rememberLoopProgress(active && state.interactions == 0, periodMillis = 48_000)
 
     // Every source of movement ends here, so there is only ever one live goal for the spring.
     fun springTo(goal: Float) {
@@ -288,36 +285,21 @@ internal fun LivingCompassDial(
             },
         contentAlignment = Alignment.Center,
     ) {
-        // Scalloped tonal badge, turning slowly and breathing in scale.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val t = badgeSpin.value
-                    rotationZ = t * 360f
-                    val breathe = 1f + 0.018f * sin(t * 2f * PI.toFloat() * 8f)
-                    scaleX = breathe
-                    scaleY = breathe
-                }
-                .background(badgeColor, ScallopedCookieShape),
-        )
         DialFace(
             state = state,
-            glow = { glow },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(dialSize * 0.1f),
+            lock = { lock },
+            modifier = Modifier.fillMaxSize(),
         )
         DragHintArcs(
             color = hintColor,
             alpha = {
                 // Breathes between 70% and 100%, which keeps the arrows at 3:1 or better on every
-                // palette, then fades out for good after the first touch. Once faded, the spin clock
+                // palette, then fades out for good after the first touch. Once faded, the clock
                 // is never read, so the layer stops redrawing every frame.
                 if (hint <= 0.01f) {
                     0f
                 } else {
-                    hint * (0.85f + 0.15f * sin(badgeSpin.value * 2f * PI.toFloat() * 12f))
+                    hint * (0.85f + 0.15f * sin(hintClock.value * 2f * PI.toFloat() * 12f))
                 }
             },
             modifier = Modifier.matchParentSize(),
@@ -328,8 +310,8 @@ internal fun LivingCompassDial(
 
 /**
  * Two clockwise arrows hugging the upper-left and lower-right of the dial, the usual "rotate"
- * symbol. They stand in for a "drag the needle" caption. Drawn outside the bounds, in the margin
- * the hero page leaves around the dial, and skipped entirely once [alpha] reaches zero.
+ * symbol. They stand in for a "drag the needle" caption. Drawn just outside the dial's rim, in
+ * the corners of its square bounds, and skipped entirely once [alpha] reaches zero.
  */
 @Composable
 private fun DragHintArcs(color: Color, alpha: () -> Float, modifier: Modifier) {
@@ -400,7 +382,7 @@ private fun DialSemantics(state: CompassDialState, onNudge: (Float) -> Unit, mod
 }
 
 @Composable
-private fun DialFace(state: CompassDialState, glow: () -> Float, modifier: Modifier) {
+private fun DialFace(state: CompassDialState, lock: () -> Float, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val tokens = DeadSoberTheme.colors
     val measurer = rememberTextMeasurer(cacheSize = 8)
@@ -410,7 +392,7 @@ private fun DialFace(state: CompassDialState, glow: () -> Float, modifier: Modif
     val north = tokens.needlePrimary
     val needleHead = tokens.needlePrimary
     val needleTail = tokens.needleTail
-    val alignedGlow = tokens.alignedGlow
+    val lockRim = tokens.alignedGlow
     val pin = scheme.secondary
     val hub = scheme.surfaceContainerHighest
 
@@ -454,13 +436,6 @@ private fun DialFace(state: CompassDialState, glow: () -> Float, modifier: Modif
                 startY = c.y - r * 0.66f,
                 endY = c.y,
             )
-            val tipGlowCenter = Offset(c.x, c.y - r * 0.5f)
-            val tipGlow = Brush.radialGradient(
-                0f to needleHead.copy(alpha = 0.45f),
-                1f to Color.Transparent,
-                center = tipGlowCenter,
-                radius = r * 0.32f,
-            )
             val pinRad = (HeroTargetBearing - 90f) * (PI / 180f).toFloat()
             val pinCenter = Offset(c.x + cos(pinRad) * r * 0.9f, c.y + sin(pinRad) * r * 0.9f)
 
@@ -468,20 +443,11 @@ private fun DialFace(state: CompassDialState, glow: () -> Float, modifier: Modif
                 drawCircle(face, r, c)
                 drawCircle(rim, r - 1.dp.toPx(), c, style = Stroke(1.dp.toPx()))
 
-                val g = glow()
+                // Lock-on: a solid emerald bezel over the rim. Crossfades in, no blur or halo.
+                val g = lock()
                 if (g > 0.01f) {
-                    drawCircle(
-                        Brush.radialGradient(
-                            0.6f to Color.Transparent,
-                            0.92f to alignedGlow.copy(alpha = 0.28f * g),
-                            1f to Color.Transparent,
-                            center = c,
-                            radius = r,
-                        ),
-                        r,
-                        c,
-                    )
-                    drawCircle(alignedGlow.copy(alpha = g), r - 2.dp.toPx(), c, style = Stroke(3.dp.toPx()))
+                    val width = 3.dp.toPx()
+                    drawCircle(lockRim.copy(alpha = g), r - width / 2f, c, style = Stroke(width))
                 }
 
                 drawPath(minor, tick.copy(alpha = 0.35f), style = Stroke(1.dp.toPx(), cap = StrokeCap.Round))
@@ -502,7 +468,6 @@ private fun DialFace(state: CompassDialState, glow: () -> Float, modifier: Modif
                 drawCircle(pin, r * 0.04f, pinCenter)
 
                 rotate(state.needle.value, c) {
-                    drawCircle(tipGlow, r * 0.32f, tipGlowCenter)
                     drawPath(tailPath, needleTail)
                     drawPath(headPath, headBrush)
                 }
@@ -516,7 +481,7 @@ private fun DialFace(state: CompassDialState, glow: () -> Float, modifier: Modif
 
 /**
  * Live heading under the dial. Recomposes only when the whole-degree value changes. The cardinal
- * turns emerald on lock-on, alongside the dial's glow and the latch haptic, so no caption is needed.
+ * turns emerald on lock-on, alongside the dial's rim and the latch haptic, so no caption is needed.
  */
 @Composable
 internal fun DialReadout(state: CompassDialState, modifier: Modifier = Modifier) {

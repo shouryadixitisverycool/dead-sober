@@ -39,6 +39,8 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
@@ -301,85 +303,63 @@ fun ExpressivePillButton(
 
 // region Opening status
 
-/** How strongly the status color tints the pill behind the dot and label. */
-internal const val StatusPillTintAlpha = 0.16f
-
-/** The status color that tints the pill. */
-internal fun OpeningStatus.pillTint(colors: DeadSoberColors): Color = when (this) {
-    OpeningStatus.OPEN -> colors.openBadge
+/**
+ * Fill color of the status pill, or null when no pill should show. The app only surfaces venues
+ * it believes are open, so `OPEN` and `UNKNOWN` get no badge. Only the exceptions are flagged.
+ */
+internal fun OpeningStatus.pillFill(colors: DeadSoberColors): Color? = when (this) {
     OpeningStatus.CLOSING_SOON -> colors.closingSoonBadge
     OpeningStatus.CLOSED -> colors.closedBadge
-    OpeningStatus.UNKNOWN -> colors.offlineBadge
+    OpeningStatus.OPEN, OpeningStatus.UNKNOWN -> null
 }
 
 /**
- * The dot's color. With a label beside it the dot is decoration and keeps the status color. The
- * unknown pill has no label, so its dot is the only thing to see and takes onSurfaceVariant,
- * which clears 4.5:1 on the tinted pill where the slate badge color does not.
+ * Label and icon color on a solid [fill]. Starts from the page surface (dark ink on the pale dark
+ * theme badges, pale ink on the deep light theme badges) and is pushed to 4.5:1 if a palette needs it.
  */
-internal fun OpeningStatus.dotColor(colors: DeadSoberColors, scheme: ColorScheme): Color =
-    if (this == OpeningStatus.UNKNOWN) scheme.onSurfaceVariant else pillTint(colors)
+internal fun statusPillContent(fill: Color, scheme: ColorScheme): Color = scheme.surface.ensureContrast(fill)
 
-/** Text on the pill, or null for the bare dot when hours are unknown. */
-private fun OpeningStatus.label(): String? = when (this) {
-    OpeningStatus.OPEN -> "Open"
-    OpeningStatus.CLOSING_SOON -> "Closing"
-    OpeningStatus.CLOSED -> "Closed"
-    OpeningStatus.UNKNOWN -> null
-}
-
-/** What TalkBack says, always the full phrase. */
-private fun OpeningStatus.spoken(): String = when (this) {
-    OpeningStatus.OPEN -> "Open"
+private fun OpeningStatus.label(): String = when (this) {
     OpeningStatus.CLOSING_SOON -> "Closing soon"
     OpeningStatus.CLOSED -> "Closed"
+    OpeningStatus.OPEN -> "Open"
     OpeningStatus.UNKNOWN -> "Hours unknown"
 }
 
 /**
- * Small status badge with a colored dot: `Open`, `Closing`, `Closed`, or a bare grey dot when the
- * hours are unknown. TalkBack always gets the full phrase, e.g. "Closing soon".
+ * Solid accent badge for venues that are `Closed` or `Closing soon`. Emits nothing for `OPEN` and
+ * `UNKNOWN`: open is the assumed state, so it needs no badge.
  */
 @Composable
 fun OpeningStatusPill(
     status: OpeningStatus,
     modifier: Modifier = Modifier,
 ) {
-    val colors = DeadSoberTheme.colors
-    val scheme = MaterialTheme.colorScheme
+    val fill = status.pillFill(DeadSoberTheme.colors) ?: return
+    val content = statusPillContent(fill, MaterialTheme.colorScheme)
     val label = status.label()
-    val spoken = status.spoken()
-    val tint by animateColorAsState(status.pillTint(colors), DeadSoberMotion.ExpressiveEffects(), label = "statusTint")
-    val dot by animateColorAsState(status.dotColor(colors, scheme), DeadSoberMotion.ExpressiveEffects(), label = "statusDot")
     Row(
         modifier = modifier
             // Text rather than contentDescription, so a parent that merges its children (a venue
             // row, the revealed card) still reads its own name and distance alongside the status.
-            .clearAndSetSemantics { text = AnnotatedString(spoken) }
-            .background(tint.copy(alpha = StatusPillTintAlpha), CircleShape)
-            .padding(
-                start = 8.dp,
-                end = if (label != null) 10.dp else 8.dp,
-                top = 4.dp,
-                bottom = 4.dp,
-            ),
+            .clearAndSetSemantics { text = AnnotatedString(label) }
+            .background(fill, CircleShape)
+            .padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Box(
-            Modifier
-                .size(7.dp)
-                .background(dot, CircleShape),
+        Icon(
+            imageVector = if (status == OpeningStatus.CLOSED) Icons.Rounded.Block else Icons.Rounded.Schedule,
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(14.dp),
         )
-        // The dot carries the status color. The label stays onSurface so it clears 4.5:1 on any palette.
-        if (label != null) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = content,
+            maxLines = 1,
+        )
     }
 }
 
@@ -458,10 +438,13 @@ fun RedactedRevealBar(
                     RedactedBlocks(
                         active = active,
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.35f)
                             .animateEnterExit(exit = shrinkHorizontally(tween(220), Alignment.Start) + fadeOut(tween(160))),
                     )
+                    // Takes up to three quarters of the row, so the censor blocks keep the rest. At
+                    // large font sizes the label wraps onto a second line instead of clipping.
                     Row(
+                        modifier = Modifier.weight(1f, fill = false),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -475,7 +458,7 @@ fun RedactedRevealBar(
                             "TAP TO REVEAL",
                             style = MaterialTheme.typography.eyebrow,
                             color = revealAccent,
-                            maxLines = 1,
+                            maxLines = 2,
                         )
                     }
                 }
@@ -495,6 +478,7 @@ private fun RevealedVenue(title: String, subtitle: String?, status: OpeningStatu
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Emits nothing for OPEN and UNKNOWN, so an open venue shows only its name and distance.
             OpeningStatusPill(status)
             Text(
                 text = title,
