@@ -89,8 +89,8 @@ DEADSOBER_SCREENSHOTS=1 ./gradlew :feature:onboarding:testDebugUnitTest :feature
 DEADSOBER_KEYSTORE_PROPERTIES=/path/to/keystore.properties ./gradlew assembleRelease
 ```
 
-The keystore properties file holds `storeFile`, `storePassword`, `keyAlias`, and `keyPassword` and never goes in the repo. A relative `storeFile` resolves against the properties file's folder. Without `DEADSOBER_KEYSTORE_PROPERTIES`, `assembleRelease` still runs R8 but leaves the APK unsigned. If the variable is set and the file or any key is missing, the build fails. CI builds it that way on every PR so R8 errors like missing classes fail the PR instead of the release.
+The keystore properties file holds `storeFile`, `storePassword`, `keyAlias`, and `keyPassword` and never goes in the repo. A relative `storeFile` resolves against the properties file's folder. Without `DEADSOBER_KEYSTORE_PROPERTIES`, `assembleRelease` still runs R8 but leaves the APK unsigned. CI runs that unsigned R8 build on every PR, so R8 errors like missing classes fail the PR instead of the release. If the variable is set and the file or any key is missing, the build fails.
 
-Gradle writes `app-release.apk`. Rename it to `dead-sober-<version>.apk` when you attach it to a GitHub release.
+Gradle writes `app/build/outputs/apk/release/app-release.apk`. Rename it to `dead-sober-<version>.apk` when you attach it to a GitHub release.
 
 No `.env` files, API keys, or account logins required.
