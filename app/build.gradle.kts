@@ -20,19 +20,31 @@ android {
 
     // Release signing reads a properties file that lives outside the repo.
     // Point DEADSOBER_KEYSTORE_PROPERTIES at it (keys: storeFile, storePassword,
-    // keyAlias, keyPassword). Without it, assembleRelease produces an unsigned APK.
-    val keystoreProps = System.getenv("DEADSOBER_KEYSTORE_PROPERTIES")
-        ?.let { file(it) }
-        ?.takeIf { it.isFile }
-        ?.let { f -> Properties().apply { f.inputStream().use(::load) } }
+    // keyAlias, keyPassword). A relative storeFile resolves against the
+    // properties file's directory. Unset means assembleRelease produces an
+    // unsigned APK; set but broken fails the build.
+    val keystorePropsPath = providers.environmentVariable("DEADSOBER_KEYSTORE_PROPERTIES")
+        .orNull
+        ?.takeIf { it.isNotBlank() }
 
     signingConfigs {
-        if (keystoreProps != null) {
+        if (keystorePropsPath != null) {
+            val propsFile = rootProject.file(keystorePropsPath)
+            require(propsFile.isFile) {
+                "DEADSOBER_KEYSTORE_PROPERTIES points at a missing file: $propsFile"
+            }
+            val props = Properties().apply {
+                load(providers.fileContents(rootProject.layout.projectDirectory.file(propsFile.absolutePath)).asText.get().reader())
+            }
+            fun prop(key: String): String = props.getProperty(key)?.takeIf { it.isNotBlank() }
+                ?: error("$propsFile is missing $key")
+            val keystore = propsFile.absoluteFile.parentFile.resolve(prop("storeFile"))
+            require(keystore.isFile) { "Keystore not found: $keystore" }
             create("release") {
-                storeFile = file(keystoreProps.getProperty("storeFile"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
+                storeFile = keystore
+                storePassword = prop("storePassword")
+                keyAlias = prop("keyAlias")
+                keyPassword = prop("keyPassword")
             }
         }
     }
