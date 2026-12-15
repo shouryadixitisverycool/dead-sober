@@ -4,6 +4,10 @@ A Material 3 Expressive Android compass that points straight to the nearest liqu
 
 The name is a riff on dead reckoning, the old trick of navigating with no landmarks, just a heading and a distance. That's the whole app. It started with a late-night street photo of a phone pointing down a dark sidewalk with nothing on screen except a glowing needle, `126ft`, and a redacted `TAP TO REVEAL` bar. Dead Sober takes that joke completely seriously and wraps a fast, offline-first navigation engine around it.
 
+## Download
+
+Grab `dead-sober-<version>.apk` from the [latest release](https://github.com/shouryadixitisverycool/dead-sober/releases/latest) and open it on your phone. It needs Android 8.0 or newer, and you'll have to allow installs from your browser or file manager the first time.
+
 ## Screenshots
 
 ### The compass
@@ -80,6 +84,13 @@ DEADSOBER_SCREENSHOTS=1 ./gradlew :feature:onboarding:testDebugUnitTest :feature
 
 # Assemble the debug APK
 ./gradlew assembleDebug
+
+# Assemble a signed, R8-minified release APK
+DEADSOBER_KEYSTORE_PROPERTIES=/path/to/keystore.properties ./gradlew assembleRelease
 ```
+
+The keystore properties file holds `storeFile`, `storePassword`, `keyAlias`, and `keyPassword` and never goes in the repo. A relative `storeFile` resolves against the properties file's folder. Without `DEADSOBER_KEYSTORE_PROPERTIES`, `assembleRelease` still runs R8 but leaves the APK unsigned. CI runs that unsigned R8 build on every PR, so R8 errors like missing classes fail the PR instead of the release. If the variable is set and the file or any key is missing, the build fails.
+
+Gradle writes `app/build/outputs/apk/release/app-release.apk`. Rename it to `dead-sober-<version>.apk` when you attach it to a GitHub release.
 
 No `.env` files, API keys, or account logins required.

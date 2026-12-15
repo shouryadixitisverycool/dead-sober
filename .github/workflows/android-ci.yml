@@ -31,3 +31,6 @@ jobs:
 
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --stacktrace
+
+      - name: Assemble release APK (R8, unsigned)
+        run: ./gradlew assembleRelease --stacktrace

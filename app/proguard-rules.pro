@@ -1,2 +1,1 @@
 -keepattributes *Annotation*, InnerClasses
--dontwarn kotlinx.serialization.**
